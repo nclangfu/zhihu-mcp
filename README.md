@@ -25,7 +25,9 @@
 ## 安装
 
 ```powershell
+# 国内推荐 Gitee；海外访问或需要 GitHub 镜像时改用下一行
 git clone https://gitee.com/nclangfu/zhihu-mcp.git
+# git clone https://github.com/nclangfu/zhihu-mcp.git
 cd zhihu-mcp
 pip install -e .
 python -m playwright install chromium   # 只用系统 Chrome 的话可以跳过

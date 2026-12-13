@@ -26,9 +26,10 @@ dependencies = [
 dev = ["pytest>=8.0"]
 
 [project.urls]
-# 仓库地址（GitHub 镜像待补充）
+# 国内主仓 Gitee；GitHub 为镜像（知乎个人开发者认证要求 GitHub 公开仓库）
 Homepage = "https://gitee.com/nclangfu/zhihu-mcp"
 Source = "https://gitee.com/nclangfu/zhihu-mcp"
+GitHub = "https://github.com/nclangfu/zhihu-mcp"
 
 [project.scripts]
 zhihu-mcp = "zhihu_mcp.server:main"
