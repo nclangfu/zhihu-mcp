@@ -11,7 +11,7 @@
   "packages": [
     {
       "registryType": "pypi",
-      "identifier": "nclangfu-zhihu-mcp",
+      "identifier": "zhihu-mcp-mao",
       "version": "1.0.0",
       "transport": {
         "type": "stdio"

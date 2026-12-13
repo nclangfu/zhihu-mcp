@@ -26,6 +26,14 @@
 
 ## 安装
 
+> ⚠️ **安装前必读：PyPI 包名与模块名**
+>
+> - 本项目的 **PyPI 发行包名是 `zhihu-mcp-mao`**（上架后可 `pip install zhihu-mcp-mao`）；安装后的 Python import 模块名仍是 `zhihu_mcp`，命令行入口为 `zhihu-mcp`。
+> - PyPI 上另有第三方包 **`zhihu-mcp`**（作者 KrisTHL181，仓库 [`KrisTHL181/zhihu-toolkit`](https://github.com/KrisTHL181/zhihu-toolkit)，是 `zhihu-toolkit[mcp]` 的别名），它同样提供 `zhihu_mcp` 模块。**请勿在同一个 Python 环境中同时安装本包 `zhihu-mcp-mao` 与第三方 `zhihu-mcp`**，否则 `import zhihu_mcp` 会因模块文件同名而互相覆盖、行为不确定。
+> - 本项目（[`nclangfu/zhihu-mcp`](https://github.com/nclangfu/zhihu-mcp)，南昌浪芙科技有限公司）与该第三方包**无关联、非其官方版本**。
+
+当前 V1.0.0 以源码安装为主（PyPI 包 `zhihu-mcp-mao` 上架进度见 [docs/发布清单.md](docs/发布清单.md)）：
+
 ```powershell
 # 国内推荐 Gitee；海外访问或需要 GitHub 镜像时改用下一行
 git clone https://gitee.com/nclangfu/zhihu-mcp.git
@@ -34,6 +42,8 @@ cd zhihu-mcp
 pip install -e .
 python -m playwright install chromium   # 只用系统 Chrome 的话可以跳过
 ```
+
+PyPI 上架后也可直接 `pip install zhihu-mcp-mao`（**不要**与第三方 `zhihu-mcp` 装在同一 Python 环境）。
 
 要求 Python 3.10+，Windows / macOS / Linux 均可（Windows 上验证最充分）。
 
