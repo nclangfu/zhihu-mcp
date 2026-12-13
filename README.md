@@ -2,6 +2,10 @@
 
 <!-- mcp-name: io.github.nclangfu/zhihu-mcp -->
 
+[![PyPI version](https://img.shields.io/pypi/v/zhihu-mcp-mao)](https://pypi.org/project/zhihu-mcp-mao/)
+[![PyPI - Python Version](https://img.shields.io/pypi/pyversions/zhihu-mcp-mao)](https://pypi.org/project/zhihu-mcp-mao/)
+[![License: Apache-2.0](https://img.shields.io/pypi/l/zhihu-mcp-mao)](https://pypi.org/project/zhihu-mcp-mao/)
+
 把 Markdown **长文连图片一起保真发**到知乎专栏的 MCP 服务器。草稿、封面、图片位置、问题投稿、话题、创作声明、来源标注、发布前体检，一条链走完，**但就是不替你点发布**。写给所有"让 AI 写完文章，再手动去知乎重新排一遍版"的人。
 
 > 🐱 一只猫负责把 Markdown 连图片搬进草稿箱，**但它不会替你点发布**——最后一下，永远由你来按。
@@ -11,7 +15,7 @@
 1. **排版不散**。标题、加粗、行内代码、代码块、表格、引用、嵌套列表，粘进知乎编辑器后是什么样，发布出来就是什么样；四张图各就各位，不会挤成一团或凭空消失。
 2. **发布这一步不代替人**。工具只负责填草稿、填发布设置、做发布前体检，代码里没有任何点「发布」的路径，最后那一下必须你自己在浏览器里点。
 
-> 状态：V1.0.0。渲染层有 22 个单元测试覆盖；浏览器层需要在你自己机器上跑一次 `selfcheck` 校准（知乎改版频繁，选择器可能变）。见 [docs/适配指南.md](docs/适配指南.md)。
+> 状态：V1.0.0 已发布到 PyPI（[zhihu-mcp-mao](https://pypi.org/project/zhihu-mcp-mao/)）。渲染层有 22 个单元测试覆盖；浏览器层需要在你自己机器上跑一次 `selfcheck` 校准（知乎改版频繁，选择器可能变）。见 [docs/适配指南.md](docs/适配指南.md)。
 
 ## 它解决的具体问题
 
@@ -28,11 +32,19 @@
 
 > ⚠️ **安装前必读：PyPI 包名与模块名**
 >
-> - 本项目的 **PyPI 发行包名是 `zhihu-mcp-mao`**（上架后可 `pip install zhihu-mcp-mao`）；安装后的 Python import 模块名仍是 `zhihu_mcp`，命令行入口为 `zhihu-mcp`。
+> - 本项目的 **PyPI 发行包名是 `zhihu-mcp-mao`**（已发布，`pip install zhihu-mcp-mao`）；安装后的 Python import 模块名仍是 `zhihu_mcp`，命令行入口为 `zhihu-mcp`。
 > - PyPI 上另有第三方包 **`zhihu-mcp`**（作者 KrisTHL181，仓库 [`KrisTHL181/zhihu-toolkit`](https://github.com/KrisTHL181/zhihu-toolkit)，是 `zhihu-toolkit[mcp]` 的别名），它同样提供 `zhihu_mcp` 模块。**请勿在同一个 Python 环境中同时安装本包 `zhihu-mcp-mao` 与第三方 `zhihu-mcp`**，否则 `import zhihu_mcp` 会因模块文件同名而互相覆盖、行为不确定。
 > - 本项目（[`nclangfu/zhihu-mcp`](https://github.com/nclangfu/zhihu-mcp)，南昌浪芙科技有限公司）与该第三方包**无关联、非其官方版本**。
 
-当前 V1.0.0 以源码安装为主（PyPI 包 `zhihu-mcp-mao` 上架进度见 [docs/发布清单.md](docs/发布清单.md)）：
+### 方式一：PyPI 安装（推荐，V1.0.0 已发布）
+
+```powershell
+pip install zhihu-mcp-mao
+```
+
+安装后 `python -c "import zhihu_mcp; print(zhihu_mcp.__version__)"` 应输出 `1.0.0`。`zhihu-mcp` 是 stdio MCP 服务入口，由 AI 客户端拉起；直接在终端运行会等待 stdin，没有交互式 `--help` 输出属正常。
+
+### 方式二：源码安装（开发 / 国内 Gitee）
 
 ```powershell
 # 国内推荐 Gitee；海外访问或需要 GitHub 镜像时改用下一行
@@ -43,7 +55,7 @@ pip install -e .
 python -m playwright install chromium   # 只用系统 Chrome 的话可以跳过
 ```
 
-PyPI 上架后也可直接 `pip install zhihu-mcp-mao`（**不要**与第三方 `zhihu-mcp` 装在同一 Python 环境）。
+源码安装与 PyPI 安装都提供 `zhihu-mcp` 入口；**不要**与第三方 `zhihu-mcp` 装在同一 Python 环境（见上方警示）。完整发布记录与 token 踩坑见 [docs/发布清单.md](docs/发布清单.md)。
 
 要求 Python 3.10+，Windows / macOS / Linux 均可（Windows 上验证最充分）。
 
