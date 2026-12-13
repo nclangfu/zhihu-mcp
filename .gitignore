@@ -1,0 +1,43 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- 运行产物 ----
+*.log
+errors/
+previews/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---- 本地私有 ----
+.env
+*.local.md
+
+# ---- 本地调试日志（注意：这里叫 log-xxx.txt，不是 *.log）----
+log-*.txt
+*.png
+*.jpg
+
+# ---- 作者本地 E2E / 探针脚本（依赖本机路径与具体草稿 ID，不适合公开）----
+tools/
+
+# ---- 软著申请材料，不进公开仓库 ----
+docs/软著-源程序.txt
+
+# ---- 运行时私有数据：万一被复制进项目目录也绝不提交 ----
+.zhihu-mcp/
+profile/
+drafts.json
+delete_tickets.json

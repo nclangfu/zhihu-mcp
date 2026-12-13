@@ -1,0 +1,62 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>渲染能力演示</title><style>
+:root{color-scheme:light}
+body{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:16px;
+line-height:1.85;color:#1a1a1a;max-width:720px;margin:36px auto 80px;padding:0 22px;}
+h1{font-size:26px;line-height:1.5;margin:0 0 24px;}
+h2{font-size:21px;margin:32px 0 14px;padding-left:10px;border-left:4px solid #0084ff;}
+h3{font-size:18px;margin:22px 0 10px;color:#0b63c5;}
+p{margin:14px 0;}
+blockquote{margin:18px 0;padding:10px 16px;background:#f5f7fa;border-left:3px solid #c6ccd6;color:#545d6b;}
+pre{background:#f6f8fa;border:1px solid #e3e8ef;border-radius:6px;padding:14px 16px;
+overflow:auto;font-size:13.5px;line-height:1.65;}
+code{font-family:Consolas,"Courier New",monospace;}
+p code,li code,td code{background:#f0f2f5;padding:1px 5px;border-radius:3px;font-size:14px;}
+pre code{background:none;padding:0;}
+table{border-collapse:collapse;width:100%;margin:16px 0;font-size:14.5px;}
+th,td{border:1px solid #dcdfe6;padding:7px 11px;text-align:left;vertical-align:top;}
+th{background:#f3f6fa;}
+ul,ol{margin:14px 0 14px 24px;}
+li{margin:7px 0;}
+hr{border:none;border-top:1px solid #e3e8ef;margin:26px 0;}
+img{max-width:100%;}
+a{color:#0084ff;}
+.zhihu-mcp-preview-note{max-width:720px;margin:20px auto -10px;padding:8px 14px;border-radius:6px;
+background:#fff8e6;border:1px solid #ffe1a8;color:#7a5b00;font-size:13px;}
+</style></head><body><div class="zhihu-mcp-preview-note">本地预览 · 用 zhihu-mcp 渲染，实际效果以知乎编辑器为准</div><h1>渲染能力演示</h1>
+<h1>示例：演示渲染器的全部能力</h1>
+<p>这是一段普通段落，用来确认<strong>加粗</strong>、<em>斜体</em>、<del>删除线</del>、<code>行内代码</code> 都能正确呈现。<br>段落内部的软换行不应该变成新段落，但会保留换行位置。</p>
+<h2>二级标题</h2>
+<p>下面是引用块，用来放"适用环境""前提条件"这类说明。</p>
+<blockquote><p>适用：Windows 10 / 11<br>本文只讲方法，不放玄学"一键修复"。</p></blockquote>
+<h3>三级标题</h3>
+<p>代码块会保留缩进和语言标记：</p>
+<pre><code class="language-powershell">$dir = "D:\`$Recycle.Bin\&lt;SID&gt;"
+Get-ChildItem $dir -Filter '$I*' -Force | Select-Object -First 5</code></pre>
+<p>表格会变成真表格：</p>
+<table><tr><th>方法</th><th>结果</th><th>备注</th></tr><tr><td>资源管理器删除</td><td>卡死</td><td>触发全量枚举</td></tr><tr><td><code>rd /s /q</code></td><td>空转</td><td>需要安全模式</td></tr><tr><td>robocopy /MIR</td><td>有效</td><td>配合 /R:0</td></tr></table>
+<p>列表：</p>
+<ul>
+<li>第一项</li>
+<li>第二项</li>
+<ul>
+<li>嵌套项</li>
+<li>另一个嵌套项</li>
+</ul>
+<li>第三项</li>
+</ul>
+<p>有序列表：</p>
+<ol>
+<li>先确认是不是空间问题</li>
+<li>再确认是不是拦截问题</li>
+<li>最后才动手删</li>
+</ol>
+<p>任务清单：</p>
+<ul>
+<li>☑ 渲染器单元测试</li>
+<li>☐ 浏览器层实测校准</li>
+</ul>
+<p>分割线：</p>
+<hr>
+<p>图片与链接：</p>
+<p><img src="https://pic1.zhimg.com/v2-example.jpg" alt="示意图"></p>
+<p>更多说明见 <a href="docs/适配指南.md">适配指南</a>。</p></body></html>

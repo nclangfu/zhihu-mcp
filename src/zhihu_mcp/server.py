@@ -1,0 +1,558 @@
+"""MCP 服务器入口：把 Markdown 保真写进知乎草稿，并做发布前设置与体检。
+
+工具一览：
+  zhihu_render_preview  — 只渲染，不碰浏览器，随时可调
+  zhihu_save_draft      — 写入知乎草稿（正文、图片、封面、文末声明）
+  zhihu_prepublish      — 填发布设置 + 返回发布前体检，**不点发布**
+  zhihu_upload_image    — 本地图片上传知乎，返回 CDN 地址
+  zhihu_list_drafts     — 查本工具经手过的草稿记录
+
+边界：发布与删除草稿都不由本工具执行。两者都是不可逆动作，代码里没有对应路径。
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import anyio
+
+try:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as _MCPServer
+except Exception:  # noqa: BLE001 - mcp 2.x 把 FastMCP 改名为 MCPServer
+    from mcp.server.mcpserver import MCPServer as _MCPServer
+
+from . import browser, storage
+from .config import settings
+from .render import extract_images, suggest_topics, to_document, to_html
+
+mcp = _MCPServer("zhihu-mcp")
+
+
+async def _in_browser(fn, *args):
+    """Playwright 同步 API 不能跑在事件循环线程里，丢到工作线程执行。"""
+    return await anyio.to_thread.run_sync(lambda: browser.with_page(lambda page: fn(page, *args)))
+
+
+def _preview_path(title: str) -> Path:
+    safe = "".join(c for c in title if c not in '\\/:*?"<>|').strip()[:40] or "untitled"
+    return settings.preview_dir / f"{safe}-{int(time.time())}.html"
+
+
+@mcp.tool()
+def zhihu_render_preview(title: str, markdown: str) -> dict:
+    """把 Markdown 渲染成知乎可用的 HTML，并写一份本地预览文件。
+
+    Args:
+        title: 文章标题
+        markdown: 正文 Markdown
+    """
+    html = to_html(markdown)
+    path = _preview_path(title)
+    path.write_text(to_document(markdown, title), encoding="utf-8")
+    return {
+        "ok": True,
+        "title": title,
+        "html_chars": len(html),
+        "markdown_chars": len(markdown),
+        "blocks": html.count("<"),
+        "preview_file": str(path),
+        "提示": "预览是本地渲染，最终效果以知乎编辑器为准；确认没问题再调 zhihu_save_draft",
+    }
+
+
+@mcp.tool()
+async def zhihu_save_draft(
+    title: str,
+    markdown: str,
+    images: list[str] | None = None,
+    cover: str = "",
+    footer: str = "",
+    check_duplicates: bool = True,
+) -> dict:
+    """写入知乎草稿（不发布）。
+
+    正文里的本地图片会就地插入，封面会一起传上去（封面是会存进草稿的）。
+    投稿问题、创作声明、话题、内容来源不随草稿保存，必须由 zhihu_prepublish
+    在你点发布之前再填一遍。
+
+    写入前会先扫一眼草稿箱，看看已经躺了几条同名草稿——长文改几版就容易攒出
+    一堆，攒到几十条时人往往没感觉。这条提示不影响写入，只是让你知道。
+
+    Args:
+        title: 文章标题，最多 100 字
+        markdown: 正文 Markdown；图片写 ![图注](本地路径或 https 地址)
+        images: 可选，正文里没引用但要追加到末尾的图片
+        cover: 可选，封面图本地路径
+        footer: 可选，文末声明（知乎自带的创作声明只有 6 个固定选项，写不了
+                自定义文案；「本文由 AI 辅助排版并提交」这类说明只能落在正文末尾）
+        check_duplicates: 可选，写入前查同名草稿（默认开，多花约十秒）
+    """
+    if not title.strip():
+        return {"ok": False, "error": "标题不能为空"}
+    if len(title) > 100:
+        return {"ok": False, "error": f"知乎标题上限 100 字，当前 {len(title)} 字"}
+
+    fragment = to_html(extract_images(markdown)[0])
+    _, placeholders = extract_images(markdown)
+    suggested = suggest_topics(markdown, title=title)
+
+    def work(page) -> dict:
+        # 先看一眼草稿箱里有没有同名稿。放在最前面：一旦进了编辑器，页面就被
+        # 覆盖成空白稿，再想去列表页核对就得另开页面
+        duplicates: dict = {"count": 0, "ids": [], "scanned": 0}
+        if check_duplicates:
+            try:
+                browser.open_draft_list(page)
+                duplicates = browser.count_same_title(page, title)
+            except Exception:  # noqa: BLE001 - 查重失败不能挡住写入
+                duplicates = {"count": 0, "ids": [], "scanned": 0, "error": "查重没跑起来"}
+
+        browser.open_editor(page)
+        browser.set_title(page, title)
+        browser.clear_body(page)
+        browser.insert_html(page, fragment)
+        inserted: list[str] = []
+        failed: dict[str, str] = {}
+        for item in placeholders:
+            try:
+                browser.insert_image_at_marker(page, item["token"], item["src"])
+                inserted.append(item["src"])
+            except browser.ZhihuError as exc:
+                failed[item["src"]] = str(exc)
+        # 正文里没引用、只在 images 参数里给的图，追加到末尾
+        for extra in images or []:
+            try:
+                browser.append_image(page, extra)
+                inserted.append(extra)
+            except browser.ZhihuError as exc:
+                failed[extra] = str(exc)
+
+        publish_state: dict[str, str] = {}
+        if footer.strip():
+            try:
+                browser.append_footer(page, footer)
+                publish_state["footer"] = "文末声明已插入"
+            except browser.ZhihuError as exc:
+                publish_state["footer"] = f"文末声明未插入：{exc}"
+        if cover:
+            try:
+                publish_state["cover"] = browser.set_cover(page, cover)
+            except browser.ZhihuError as exc:
+                publish_state["cover"] = f"封面未设置：{exc}"
+        publish_state["source"] = browser.source_status(page)
+
+        return {"url": browser.current_draft_url(page), "inserted": inserted,
+                "failed": failed, "publish": publish_state,
+                "duplicates": duplicates}
+
+    try:
+        result = await _in_browser(work)
+    except browser.LoginRequired as exc:
+        return {"ok": False, "error": str(exc), "action": "运行 python -m zhihu_mcp.login 登录后重试"}
+    except browser.ZhihuError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    draft = storage.create_draft(title, result["url"])
+    dup = result.get("duplicates") or {}
+    dup_count = int(dup.get("count") or 0)
+    out = {
+        "ok": True,
+        "draft_id": draft.draft_id,
+        "draft_url": draft.url,
+        "uploaded_images": result["inserted"],
+        "failed_images": result["failed"],
+        "publish_settings": result["publish"],
+        "建议话题": suggested,
+        "草稿箱同类": {
+            "同名条数": dup_count,
+            "扫描条数": dup.get("scanned", 0),
+            "同名草稿": dup.get("ids", []),
+        },
+        "下一步": "用 zhihu_prepublish 把封面/问题/声明/话题/来源填好并体检；发布由你自己在页面上点",
+    }
+    if dup_count:
+        out["提醒"] = (f"草稿箱里原来就有 {dup_count} 条同名草稿，连同这条共 {dup_count + 1} 条。"
+                       f"定稿后可以用 zhihu_delete_draft 清掉多余的（两步式，需要你确认）")
+    return out
+
+
+@mcp.tool()
+async def zhihu_set_publish_options(
+    draft_url: str,
+    markdown: str = "",
+    cover: str = "",
+    question: str = "",
+    declaration: str = "",
+    topics: list[str] | None = None,
+    source: str = "",
+) -> dict:
+    """给已有草稿补发布设置：封面、投稿问题、创作声明、话题、内容来源。
+
+    每项都是传了才动，不传就跳过；一条都不用重写正文。
+
+    Args:
+        draft_url: 草稿地址，/p/<id>/edit 那个
+        markdown: 可选，正文 Markdown；只用来自动提炼话题，不写入
+        cover: 可选，封面图本地路径
+        question: 可选，投稿问题的搜索词（不是问题标题）。可以用「；」隔开多组，
+                  比如「回收站 删不掉；回收站 无法清空」，工具会逐组搜索、合并去重
+                  后按匹配度打分，低于阈值就不投，返回候选让人定
+        declaration: 可选，创作声明文案
+        topics: 可选，话题列表；留空且给了 markdown 就自动提炼
+        source: 可选，内容来源类型；留空只做校验提示
+    """
+    topic_list = topics or (suggest_topics(markdown) if markdown else [])
+
+    def work(page) -> dict:
+        browser.open_draft(page, draft_url)
+        state: dict[str, str] = {}
+        if cover:
+            try:
+                state["cover"] = browser.set_cover(page, cover)
+            except browser.ZhihuError as exc:
+                state["cover"] = f"封面未设置：{exc}"
+        if question:
+            try:
+                hint = " ".join(topic_list or []) or question
+                picked = browser.set_question(page, question, hint=hint)
+                state["question"] = (f"已投稿：{picked['picked']}（匹配分 {picked['score']}）"
+                                     if picked.get("picked") else
+                                     f"未投稿：{picked.get('reason', '匹配度不够')}")
+            except browser.ZhihuError as exc:
+                state["question"] = f"投稿未设置：{exc}"
+        if declaration:
+            try:
+                state["declaration"] = browser.set_declaration(page, declaration)
+            except browser.ZhihuError as exc:
+                state["declaration"] = f"声明未设置：{exc}"
+        if topic_list:
+            added = browser.add_topics(page, topic_list)
+            missing = [t for t in topic_list if t not in added]
+            state["topics"] = "、".join(added) if added else "话题没加上"
+            if missing:
+                state["topics_missing"] = (
+                    f"话题库里没找到：{'、'.join(missing)}（不凑数，跳过）")
+        if source:
+            try:
+                state["source"] = browser.add_source(page, source)
+            except browser.ZhihuError as exc:
+                state["source"] = f"来源未标注：{exc}"
+        else:
+            state["source"] = browser.source_status(page)
+        return state
+
+    try:
+        state = await _in_browser(work)
+    except browser.LoginRequired as exc:
+        return {"ok": False, "error": str(exc), "action": "运行 python -m zhihu_mcp.login 登录后重试"}
+    except browser.ZhihuError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "draft_url": draft_url, "publish_settings": state,
+            "建议话题": topic_list}
+
+
+@mcp.tool()
+async def zhihu_source_options() -> dict:
+    """列一下知乎内容来源里到底有哪些可选类型，加来源前先看一眼。"""
+    try:
+        options = await _in_browser(browser.list_source_options)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "options": options}
+
+
+@mcp.tool()
+async def zhihu_upload_images(file_paths: list[str]) -> dict:
+    """把本地图片逐张插入当前打开的草稿正文末尾（单张失败重试一次）。
+
+    Args:
+        file_paths: 本地图片路径列表
+    """
+    def work(page) -> dict:
+        browser.open_editor(page)
+        ok, failed = browser.upload_images(page, file_paths)
+        return {"inserted": ok, "failed": failed}
+
+    try:
+        result = await _in_browser(work)
+    except browser.ZhihuError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {
+        "ok": not result["failed"],
+        "inserted": result["inserted"],
+        "failed": result["failed"],
+        "说明": "图片已插入草稿末尾。想让图跟在某段话后面，写进 Markdown 正文用 zhihu_save_draft 一并处理更省事",
+    }
+
+
+@mcp.tool()
+async def zhihu_prepublish(
+    draft_url: str,
+    markdown: str = "",
+    cover: str = "",
+    question: str = "",
+    declaration: str = "",
+    topics: list[str] | None = None,
+    source: str = "",
+) -> dict:
+    """把发布设置全部填好，做一次发布前体检，然后停下来等你自己点发布。
+
+    这个工具**不会**替你按下发布键。发布是不可逆的对外动作，工具只把封面、投稿
+    问题、创作声明、话题、内容来源填到位，再把页面上的真实状态读数返回给你核对，
+    最后那一下由人在浏览器里点。
+
+    Args:
+        draft_url: 草稿地址（/p/<id>/edit 那个）
+        markdown: 可选，正文 Markdown；只用来自动提炼话题，不写入
+        cover: 可选，封面图本地路径
+        question: 可选，投稿问题的搜索词（不是问题标题）。可用「；」隔开多组，
+                  如「回收站 删不掉；回收站 无法清空」，工具会逐组搜索、合并去重
+                  后按与文章标题的匹配度打分，低于阈值就不投，只返回候选
+        declaration: 可选，创作声明，如「包含 AI 辅助创作」
+        topics: 可选，话题列表（要知乎话题库里的标准名）
+        source: 可选，内容来源：官方网站 / 新闻报道 / 电视媒体 / 纸质媒体
+    """
+    topic_list = topics or (suggest_topics(markdown) if markdown else [])
+
+    def work(page) -> dict:
+        browser.open_draft(page, draft_url)
+        state: dict[str, str] = {}
+        if cover:
+            try:
+                state["cover"] = browser.set_cover(page, cover)
+            except browser.ZhihuError as exc:
+                state["cover"] = f"封面未设置：{exc}"
+        if question:
+            try:
+                hint = " ".join(topic_list or []) or question
+                picked = browser.set_question(page, question, hint=hint)
+                if picked.get("picked"):
+                    state["question"] = f"已选：{picked['picked']}（匹配分 {picked['score']}）"
+                else:
+                    state["question"] = f"没选：{picked.get('reason', '匹配度不够')}"
+                state["question_candidates"] = "；".join(
+                    f"{c['title']}（{c['answers']}答/{c['followers']}关注，{c['score']}分）"
+                    for c in picked.get("candidates", [])[:3])
+            except browser.ZhihuError as exc:
+                state["question"] = f"投稿未设置：{exc}"
+        if declaration:
+            try:
+                state["declaration"] = browser.set_declaration(page, declaration)
+            except browser.ZhihuError as exc:
+                state["declaration"] = f"声明未设置：{exc}"
+        if topic_list:
+            added = browser.add_topics(page, topic_list)
+            missing = [t for t in topic_list if t not in added]
+            state["topics"] = "、".join(added) if added else "话题没加上"
+            if missing:
+                state["topics_missing"] = (
+                    f"话题库里没找到：{'、'.join(missing)}（不凑数，跳过）")
+        if source:
+            try:
+                state["source"] = browser.add_source(page, source)
+            except browser.ZhihuError as exc:
+                state["source"] = f"来源未标注：{exc}"
+
+        return {"settings": state, "checklist": browser.prepublish_checklist(page),
+                "url": page.url.split("?")[0]}
+
+    try:
+        result = await _in_browser(work)
+    except browser.LoginRequired as exc:
+        return {"ok": False, "error": str(exc),
+                "action": "运行 python -m zhihu_mcp.login 登录后重试"}
+    except browser.ZhihuError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    return {
+        "ok": True,
+        "published": False,
+        "draft_url": result["url"] or draft_url,
+        "publish_settings": result["settings"],
+        "checklist": result["checklist"],
+        "下一步": "核对 checklist；没问题就自己点页面右下角的「发布」。工具不会代按",
+    }
+
+
+@mcp.tool()
+async def zhihu_upload_image(file_path: str) -> dict:
+    """上传单张本地图片到知乎，返回可直接在 Markdown 里引用的地址。
+
+    Args:
+        file_path: 本地图片绝对路径
+    """
+    def work(page) -> dict:
+        browser.open_editor(page)
+        return {"url": browser.upload_image(page, file_path)}
+
+    try:
+        result = await _in_browser(work)
+    except browser.ZhihuError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, **result, "用法": f"在 Markdown 里写 ![](<{result['url']}>)"}
+
+
+@mcp.tool()
+async def zhihu_ai_image(prompt: str) -> dict:
+    """用知乎自带的「AI 配图」生成一张图并插到当前草稿末尾。
+
+    适合"没准备封面图/插图"的时候兜底。首次使用需要你本人在页面上勾选同意
+    《知乎 AI 配图功能使用条款》，工具不会代你勾选。
+
+    Args:
+        prompt: 图片描述，写得越具体越好
+    """
+    def work(page) -> dict:
+        browser.open_editor(page)
+        return {"status": browser.ai_image(page, prompt)}
+
+    try:
+        result = await _in_browser(work)
+    except browser.ZhihuError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, **result}
+
+
+@mcp.tool()
+async def zhihu_list_drafts(limit: int = 20) -> dict:
+    """列出最近保存的草稿及发布状态。"""
+    items = storage.list_drafts(limit)
+    return {
+        "ok": True,
+        "count": len(items),
+        "drafts": [
+            {
+                "draft_id": d.draft_id,
+                "title": d.title,
+                "status": d.status,
+                "url": d.url,
+            }
+            for d in items
+        ],
+    }
+
+
+@mcp.tool()
+async def zhihu_delete_draft(
+    draft_urls: list[str],
+    confirm_token: str = "",
+    confirm_text: str = "",
+) -> dict:
+    """删除草稿箱里的文章草稿。不可逆，所以必须两步，且票据是发给人用的。
+
+    这个工具被设计成"人点两下、程序只跑腿"：
+
+    第一步，只传 `draft_urls`。工具**不会删任何东西**，只去草稿箱核对这几条
+    在不在、标题是什么，返一份清单，再给一张一次性 **confirm_token**（十分钟
+    有效、绑死这批地址、只能用一次）。
+
+    第二步，把 token 原样带回来，并且 `confirm_text` 必须正好是「确认删除」，
+    才真正执行。缺一个都只返回待确认状态。
+
+    调用方在这两步之间应该做的事：把清单和 token 原样给用户，等用户自己说删。
+    不要自己替用户把第二步补上——那样"确认"就成了摆设。
+
+    Args:
+        draft_urls: 要删的草稿地址列表（1~20 条，`/p/<id>` 或 `.../edit` 都行）
+        confirm_token: 第一步返回的票；留空表示"我只要清单，先别删"
+        confirm_text: 第二步必须传「确认删除」
+    """
+    urls = [u.strip() for u in (draft_urls or []) if u.strip()]
+    if not urls:
+        return {"ok": False, "error": "draft_urls 不能为空"}
+    if len(urls) > 20:
+        return {"ok": False, "error": f"一次最多 20 条，当前 {len(urls)} 条"}
+
+    bad = [u for u in urls if not browser.pid_of(u)]
+    if bad:
+        return {"ok": False, "error": f"这些地址里没有 /p/<id>：{bad}"}
+
+    # ---- 第一步：只核对、只发票，不动手
+    if not confirm_token.strip():
+        def check(page) -> list[dict]:
+            browser.open_draft_list(page)
+            # 草稿箱是懒加载的，一路滚到底再核对，免得把深处的老草稿误判成"不存在"
+            return browser.list_all_draft_cards(page)
+
+        try:
+            cards = await _in_browser(check)
+        except browser.LoginRequired as exc:
+            return {"ok": False, "error": str(exc), "action": "运行 python -m zhihu_mcp.login 登录后重试"}
+        except browser.ZhihuError as exc:
+            return {"ok": False, "error": str(exc)}
+
+        by_id = {c["id"]: c for c in cards}
+        will, missing = [], []
+        for url in urls:
+            pid = browser.pid_of(url)
+            card = by_id.get(pid)
+            if card:
+                will.append({"title": card["title"], "url": url, "meta": card.get("meta", "")})
+            else:
+                missing.append(url)
+
+        if not will:
+            return {"ok": False,
+                    "error": "这几条都不在草稿箱第一屏里（可能已删，或在更下面的分页里）",
+                    "not_found": missing}
+
+        ticket = storage.issue_delete_ticket(urls)
+        return {
+            "ok": True,
+            "deleted": False,
+            "will_delete": will,
+            "not_found": missing,
+            "confirm_token": ticket.token,
+            "expires_in": f"{settings.confirm_ttl_seconds // 60} 分钟",
+            "怎么确认": ("把 will_delete 清单和 confirm_token 原样交给用户核对；"
+                         "用户本人明确同意后，再带同一个 confirm_token 和 "
+                         "confirm_text='确认删除' 调一次"),
+            "注意": "这一步什么都没删。票是发给人用的，用户不看就不用，十分钟后自动作废。",
+        }
+
+    # ---- 第二步：带票执行
+    if confirm_text.strip() != "确认删除":
+        return {"ok": False, "deleted": False,
+                "error": "第二步需要 confirm_text 正好是「确认删除」",
+                "提示": "这是防止误触的一道门槛，不是流程装饰"}
+
+    passed, reason, _ = storage.redeem_delete_ticket(confirm_token, urls)
+    if not passed:
+        return {"ok": False, "deleted": False, "error": reason}
+
+    try:
+        results = await _in_browser(browser.delete_drafts, urls)
+    except browser.LoginRequired as exc:
+        return {"ok": False, "error": str(exc), "action": "运行 python -m zhihu_mcp.login 登录后重试"}
+    except browser.ZhihuError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    done = [r for r in results if r.get("ok")]
+    failed = [r for r in results if not r.get("ok")]
+    for item in done:
+        storage.update_status_by_url(item["url"], "deleted")
+
+    return {
+        "ok": bool(done),
+        "deleted": bool(done),
+        "deleted_count": len(done),
+        "deleted_items": done,
+        "failed": failed,
+        "error": None if done else "一条都没删成功，看 failed 里的原因",
+        "注意": "删除不可恢复；票已作废，想再删要重新发起第一步",
+    }
+
+
+def main() -> None:
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

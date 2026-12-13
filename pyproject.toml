@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zhihu-mcp"
+version = "1.0.0"
+description = "把 Markdown 保真发布到知乎专栏的 MCP 服务器（人工确认后发布）"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "毛远明 / 南昌浪芙科技有限公司" }]
+keywords = ["mcp", "zhihu", "markdown", "publish", "model-context-protocol"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: Microsoft :: Windows",
+  "Topic :: Text Processing :: Markup :: Markdown",
+]
+dependencies = [
+  "mcp>=1.0.0",
+  "playwright>=1.40.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.urls]
+# 仓库地址（GitHub 镜像待补充）
+Homepage = "https://gitee.com/nclangfu/zhihu-mcp"
+Source = "https://gitee.com/nclangfu/zhihu-mcp"
+
+[project.scripts]
+zhihu-mcp = "zhihu_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
