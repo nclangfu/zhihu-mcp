@@ -22,11 +22,27 @@ try:  # mcp 1.x
 except Exception:  # noqa: BLE001 - mcp 2.x 把 FastMCP 改名为 MCPServer
     from mcp.server.mcpserver import MCPServer as _MCPServer
 
+try:  # 工具注解：mcp 1.x / 2.x 均在 mcp.types
+    from mcp.types import ToolAnnotations
+except Exception:  # noqa: BLE001
+    ToolAnnotations = None
+
 from . import browser, storage
 from .config import settings
 from .render import extract_images, suggest_topics, to_document, to_html
 
 mcp = _MCPServer("zhihu-mcp")
+
+
+def _ann(**kwargs):
+    """构造 MCP 工具注解；SDK 不支持时返回 None，不影响工具注册。
+
+    口径：read_only_hint 表示不修改外部环境；destructive_hint 仅用于不可逆删除；
+    idempotent_hint 表示重复同参调用结果一致；open_world_hint 表示会访问知乎等外部实体。
+    """
+    if ToolAnnotations is None:
+        return None
+    return ToolAnnotations(**kwargs)
 
 
 async def _in_browser(fn, *args):
@@ -39,7 +55,7 @@ def _preview_path(title: str) -> Path:
     return settings.preview_dir / f"{safe}-{int(time.time())}.html"
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=True, idempotent_hint=True, open_world_hint=False))
 def zhihu_render_preview(title: str, markdown: str) -> dict:
     """把 Markdown 渲染成知乎可用的 HTML，并写一份本地预览文件。
 
@@ -61,7 +77,7 @@ def zhihu_render_preview(title: str, markdown: str) -> dict:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
 async def zhihu_save_draft(
     title: str,
     markdown: str,
@@ -179,7 +195,7 @@ async def zhihu_save_draft(
     return out
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
 async def zhihu_set_publish_options(
     draft_url: str,
     markdown: str = "",
@@ -256,7 +272,7 @@ async def zhihu_set_publish_options(
             "建议话题": topic_list}
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=True, idempotent_hint=True, open_world_hint=True))
 async def zhihu_source_options() -> dict:
     """列一下知乎内容来源里到底有哪些可选类型，加来源前先看一眼。"""
     try:
@@ -266,7 +282,7 @@ async def zhihu_source_options() -> dict:
     return {"ok": True, "options": options}
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
 async def zhihu_upload_images(file_paths: list[str]) -> dict:
     """把本地图片逐张插入当前打开的草稿正文末尾（单张失败重试一次）。
 
@@ -290,7 +306,7 @@ async def zhihu_upload_images(file_paths: list[str]) -> dict:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
 async def zhihu_prepublish(
     draft_url: str,
     markdown: str = "",
@@ -381,7 +397,7 @@ async def zhihu_prepublish(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
 async def zhihu_upload_image(file_path: str) -> dict:
     """上传单张本地图片到知乎，返回可直接在 Markdown 里引用的地址。
 
@@ -399,7 +415,7 @@ async def zhihu_upload_image(file_path: str) -> dict:
     return {"ok": True, **result, "用法": f"在 Markdown 里写 ![](<{result['url']}>)"}
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
 async def zhihu_ai_image(prompt: str) -> dict:
     """用知乎自带的「AI 配图」生成一张图并插到当前草稿末尾。
 
@@ -420,7 +436,7 @@ async def zhihu_ai_image(prompt: str) -> dict:
     return {"ok": True, **result}
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=True, idempotent_hint=True, open_world_hint=False))
 async def zhihu_list_drafts(limit: int = 20) -> dict:
     """列出最近保存的草稿及发布状态。"""
     items = storage.list_drafts(limit)
@@ -439,7 +455,7 @@ async def zhihu_list_drafts(limit: int = 20) -> dict:
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True))
 async def zhihu_delete_draft(
     draft_urls: list[str],
     confirm_token: str = "",
