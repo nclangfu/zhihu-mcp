@@ -9,8 +9,12 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
+import concurrent.futures
+import queue
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -82,6 +86,183 @@ def with_page(fn: Callable[[Any], Any]) -> Any:
             return fn(page)
         finally:
             context.close()
+
+
+# ------------------------------------------------------------ 常驻浏览器会话
+# Playwright 同步 API 有线程亲和性：sync_playwright().start() 与它创建的
+# context/page 只能在同一个线程里使用。server 每次工具调用都在 anyio 工作线程里
+# 跑、线程不固定，无法跨调用复用 with_page 里的对象。这里用一个专用后台线程持有
+# 唯一的 sync_playwright + 持久 context，所有页面操作经队列投递到该线程执行；
+# 工具返回后不关闭 context，Chrome 窗口停在最后一个草稿页供人手动点发布，
+# 下一次调用复用同一窗口与登录态，省去每次冷启动。
+
+class BrowserSession:
+    """专用线程内持有 Playwright 持久上下文的常驻浏览器会话（单例由模块函数管理）。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._queue: queue.Queue[tuple] | None = None
+        self._ready = threading.Event()
+        self._start_error: BaseException | None = None
+        self._closing = False
+        self._pw: Any = None
+        self._context: Any = None
+        self._page: Any = None
+
+    def is_alive(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def start(self, timeout_s: float = 60.0) -> None:
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return
+            if self._closing:
+                raise ZhihuError("常驻浏览器正在关闭，请稍后重试。")
+            self._ready.clear()
+            self._start_error = None
+            self._queue = queue.Queue()
+            self._thread = threading.Thread(
+                target=self._run, name="zhihu-browser-session", daemon=True)
+            self._thread.start()
+        if not self._ready.wait(timeout_s):
+            raise ZhihuError("常驻浏览器启动超时（60 秒）。请检查是否有残留 Chrome 占用登录 profile，"
+                             "或调用 zhihu_close_browser 后重试。")
+        if self._start_error is not None:
+            raise ZhihuError(
+                f"常驻浏览器启动失败：{self._start_error}。若提示 profile 被占用，"
+                "请在任务管理器结束使用 ~/.zhihu-mcp/profile 的残留 Chrome，或重启 MCP。")
+
+    def _run(self) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+            self._pw = sync_playwright().start()
+            self._context = self._pw.chromium.launch_persistent_context(
+                user_data_dir=str(settings.browser_profile),
+                channel=settings.channel,
+                headless=settings.headless,
+                slow_mo=settings.slow_mo_ms,
+                viewport={"width": 1440, "height": 900},
+                permissions=["clipboard-read", "clipboard-write"],
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+            self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
+            self._ready.set()
+        except BaseException as exc:  # noqa: BLE001 - 启动失败要回传给调用方
+            self._start_error = exc
+            self._ready.set()
+            return
+
+        while True:
+            task = self._queue.get() if self._queue is not None else None
+            if task is None:
+                break
+            fn, args, kwargs, fut = task
+            try:
+                if self._page is None or self._page.is_closed():
+                    self._page = self._context.new_page()
+                result = fn(self._page, *args, **kwargs)
+                fut.set_result(result)
+            except BaseException as exc:  # noqa: BLE001 - 异常经 Future 回传，不能杀掉会话线程
+                msg = str(exc)
+                if any(k in msg for k in ("Target closed", "Browser closed",
+                                          "Connection closed", "closed")):
+                    exc = ZhihuError(
+                        f"浏览器窗口/会话已关闭（可能被手动关掉或崩溃）。"
+                        f"请调用 zhihu_close_browser 后重试，或重启 MCP。原始错误：{msg}")
+                fut.set_exception(exc)
+        self._cleanup()
+
+    def _cleanup(self) -> None:
+        try:
+            if self._context is not None:
+                self._context.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if self._pw is not None:
+                self._pw.stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def run(self, fn: Callable[..., Any], *args: Any,
+            timeout_s: float = 600.0, **kwargs: Any) -> Any:
+        if self._closing:
+            raise ZhihuError("常驻浏览器正在关闭，请稍后重试。")
+        self.start()
+        if self._closing or self._queue is None:
+            raise ZhihuError("常驻浏览器会话不可用，请调用 zhihu_close_browser 后重试。")
+        fut: concurrent.futures.Future = concurrent.futures.Future()
+        self._queue.put((fn, args, kwargs, fut))
+        return fut.result(timeout=timeout_s)
+
+    def close(self, timeout_s: float = 30.0) -> None:
+        with self._lock:
+            if self._closing:
+                return
+            self._closing = True
+            q = self._queue
+            t = self._thread
+            self._thread = None
+        if q is not None:
+            q.put(None)  # 哨兵排在已入队任务之后，先把手上的活做完再退出
+        if t is not None:
+            t.join(timeout=timeout_s)
+
+    def status(self) -> dict:
+        if not self.is_alive():
+            return {"alive": False, "mode": "session"}
+        try:
+            info = self.run(lambda p: {"url": p.url, "title": p.title()}, timeout_s=15)
+            return {"alive": True, "mode": "session", **info}
+        except Exception as exc:  # noqa: BLE001
+            return {"alive": True, "mode": "session", "error": f"{type(exc).__name__}: {exc}"}
+
+
+_session: BrowserSession | None = None
+_session_lock = threading.Lock()
+
+
+def get_session() -> BrowserSession:
+    global _session
+    with _session_lock:
+        if _session is None:
+            _session = BrowserSession()
+        return _session
+
+
+def run_in_session(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """把 fn(page, *args) 投递到常驻浏览器会话线程执行，复用同一窗口。"""
+    return get_session().run(fn, *args, **kwargs)
+
+
+def close_session() -> dict:
+    """显式关闭常驻会话并释放 profile 锁；下次调用浏览器工具会自动重启。"""
+    global _session
+    with _session_lock:
+        session = _session
+        _session = None
+        if session is not None:
+            session.close()  # 持模块锁 join，阻止 close 期间并发新建会话抢同一 profile
+    return {"closed": True}
+
+
+def session_status() -> dict:
+    session = _session
+    if session is None:
+        return {"alive": False, "mode": "session"}
+    return session.status()
+
+
+def _atexit_close_session() -> None:
+    try:
+        if _session is not None:
+            _session.close(timeout_s=10)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+atexit.register(_atexit_close_session)
 
 
 def open_editor(page: Any) -> None:

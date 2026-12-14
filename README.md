@@ -85,7 +85,7 @@ Claude Desktop / Cherry Studio / Cline 等任何支持 MCP 的客户端，配置
 
 装成包之后 `args` 可以直接用 `["-m", "zhihu_mcp"]`，不需要 `PYTHONPATH`。
 
-## 十个工具
+## 十二个工具
 
 | 工具 | 作用 | 会碰浏览器吗 |
 |---|---|---|
@@ -99,6 +99,19 @@ Claude Desktop / Cherry Studio / Cline 等任何支持 MCP 的客户端，配置
 | `zhihu_upload_images` | 批量插图，单张失败重试 | 会 |
 | `zhihu_list_drafts` | 查本工具经手过的草稿记录 | 不会 |
 | `zhihu_delete_draft` | 删草稿。两步：第一步只出清单发票，第二步带票才真删 | 会 |
+| `zhihu_close_browser` | 关闭常驻浏览器会话、释放登录 profile 锁（不影响已保存草稿），下次调用自动重启 | 不会（仅本地进程） |
+| `zhihu_browser_status` | 查看常驻浏览器是否存活、当前停在哪个页面（不主动启动浏览器） | 不会（只读会话状态） |
+
+### 常驻浏览器：用完不关、下次复用
+
+默认开启**常驻会话**（`ZHIHU_MCP_KEEP_OPEN=1`）：第一次调用浏览器工具时冷启动本机 Chrome（约几秒），工具执行完**不会关闭浏览器**，窗口停在最后操作的草稿编辑页——你可以直接在那个窗口里核对并手动点「发布」；下一次调用复用同一窗口和登录态，省去每次冷启动与重新加载 profile 的时间。
+
+- `zhihu_browser_status`：查看会话是否存活、当前页面 URL/标题（不会主动启动浏览器）。
+- `zhihu_close_browser`：显式关闭常驻 Chrome 并释放 `~/.zhihu-mcp/profile` 锁；已保存的草稿不受影响，下次调用浏览器工具会自动重启。
+- 想退回旧的「每次工具调用完即关浏览器」行为，在 MCP 客户端环境变量里设 `ZHIHU_MCP_KEEP_OPEN=0`。
+- 常驻期间该 profile 被占用，**不要同时**另跑 `python -m zhihu_mcp.login` 或 `selfcheck`（它们共用同一 profile）；需要重新登录时先调 `zhihu_close_browser` 或重启 MCP。若浏览器被手动关掉或崩溃，调一次 `zhihu_close_browser` 复位后再重试。
+
+常驻只改变浏览器进程的生命周期与复用方式，**安全边界不变**：代码里依然没有任何点击「发布」的路径，最后一下永远由人在浏览器里点。
 
 ### 插图怎么写
 

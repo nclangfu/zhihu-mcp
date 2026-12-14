@@ -46,7 +46,13 @@ def _ann(**kwargs):
 
 
 async def _in_browser(fn, *args):
-    """Playwright 同步 API 不能跑在事件循环线程里，丢到工作线程执行。"""
+    """Playwright 同步 API 不能跑在事件循环线程里，丢到工作线程执行。
+
+    keep_open=True（默认）走常驻会话：专用线程持有 Chrome，工具返回不关闭，窗口停在
+    草稿页、下次调用复用免冷启动；keep_open=False 退回“每次用完即关”的 with_page。
+    """
+    if settings.keep_open_default:
+        return await anyio.to_thread.run_sync(lambda: browser.run_in_session(fn, *args))
     return await anyio.to_thread.run_sync(lambda: browser.with_page(lambda page: fn(page, *args)))
 
 
@@ -490,6 +496,31 @@ async def zhihu_ai_image(prompt: str) -> dict:
     except browser.ZhihuError as exc:
         return {"ok": False, "error": str(exc)}
     return {"ok": True, **result}
+
+
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False))
+async def zhihu_close_browser() -> dict:
+    """关闭常驻浏览器会话并释放登录 profile 锁（不影响已保存的草稿）。
+
+    默认常驻模式下，工具执行完 Chrome 不会关闭、窗口停在草稿编辑页，方便你手动点
+    「发布」；调用本工具会显式关掉它。下次再调任意浏览器工具时会自动重新启动并复用
+    本机登录态。若浏览器被手动关掉或提示 profile 被占用，也用本工具复位。
+    """
+    try:
+        await anyio.to_thread.run_sync(browser.close_session)
+        return {"ok": True, "closed": True,
+                "说明": "常驻浏览器已关闭；下次调用浏览器工具会自动重启并复用登录态。"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
+@mcp.tool(annotations=_ann(read_only_hint=True, idempotent_hint=True, open_world_hint=False))
+async def zhihu_browser_status() -> dict:
+    """查看常驻浏览器会话状态：是否存活、当前停在哪个页面（不会主动启动浏览器）。"""
+    try:
+        return await anyio.to_thread.run_sync(browser.session_status)
+    except Exception as exc:  # noqa: BLE001
+        return {"alive": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 @mcp.tool(annotations=_ann(read_only_hint=True, idempotent_hint=True, open_world_hint=False))

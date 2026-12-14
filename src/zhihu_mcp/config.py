@@ -62,6 +62,9 @@ class Settings:
     auto_footer_default: bool = True
     # 写入草稿前是否默认扫一遍同名草稿（调试高频保存时可用环境变量关掉省约十秒）。
     check_duplicates_default: bool = True
+    # 浏览器是否常驻复用：True=工具执行完不关闭 Chrome、窗口停在草稿页，下次调用复用
+    # （免冷启动、便于人工点发布）；False=每次调用用完即关（旧行为，ZHIHU_MCP_KEEP_OPEN=0）。
+    keep_open_default: bool = True
     # 默认文末署名；优先级：环境变量 ZHIHU_MCP_DEFAULT_FOOTER > 本机 default_footer.txt > 内置常量。
     default_footer: str = DEFAULT_FOOTER_TEXT
 
@@ -78,6 +81,8 @@ class Settings:
                            _env_bool("ZHIHU_MCP_AUTO_FOOTER", self.auto_footer_default))
         object.__setattr__(self, "check_duplicates_default",
                            _env_bool("ZHIHU_MCP_CHECK_DUPLICATES", self.check_duplicates_default))
+        object.__setattr__(self, "keep_open_default",
+                           _env_bool("ZHIHU_MCP_KEEP_OPEN", self.keep_open_default))
 
         env_footer = os.environ.get("ZHIHU_MCP_DEFAULT_FOOTER", "").strip()
         if env_footer:
