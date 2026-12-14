@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.nclangfu/zhihu-mcp",
+  "title": "zhihu-mcp",
+  "description": "把 Markdown 保真写入知乎专栏草稿的 MCP 服务器，人工确认后发布",
+  "version": "1.0.0",
+  "repository": {
+    "url": "https://github.com/nclangfu/zhihu-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "zhihu-mcp-mao",
+      "version": "1.0.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
