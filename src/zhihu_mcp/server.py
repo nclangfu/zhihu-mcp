@@ -55,6 +55,25 @@ def _preview_path(title: str) -> Path:
     return settings.preview_dir / f"{safe}-{int(time.time())}.html"
 
 
+def resolve_footer(explicit: str, auto_footer: bool, default_footer: str) -> str:
+    """决定本次写入用哪段文末署名。
+
+    优先级：调用方显式传入的非空 footer > 自动默认署名 > 空（不追加）。
+    显式传了就永远用显式值，即使 auto_footer=True；auto_footer=False 且未显式传则不追加。
+    """
+    explicit = (explicit or "").strip()
+    if explicit:
+        return explicit
+    if auto_footer and (default_footer or "").strip():
+        return default_footer.strip()
+    return ""
+
+
+def resolve_check_duplicates(explicit: bool | None, default: bool) -> bool:
+    """check_duplicates=None 时回落配置默认；显式 True/False 永远优先。"""
+    return default if explicit is None else bool(explicit)
+
+
 @mcp.tool(annotations=_ann(read_only_hint=True, idempotent_hint=True, open_world_hint=False))
 def zhihu_render_preview(title: str, markdown: str) -> dict:
     """把 Markdown 渲染成知乎可用的 HTML，并写一份本地预览文件。
@@ -84,7 +103,8 @@ async def zhihu_save_draft(
     images: list[str] | None = None,
     cover: str = "",
     footer: str = "",
-    check_duplicates: bool = True,
+    auto_footer: bool = True,
+    check_duplicates: bool | None = None,
 ) -> dict:
     """写入知乎草稿（不发布）。
 
@@ -100,9 +120,13 @@ async def zhihu_save_draft(
         markdown: 正文 Markdown；图片写 ![图注](本地路径或 https 地址)
         images: 可选，正文里没引用但要追加到末尾的图片
         cover: 可选，封面图本地路径
-        footer: 可选，文末声明（知乎自带的创作声明只有 6 个固定选项，写不了
-                自定义文案；「本文由 AI 辅助排版并提交」这类说明只能落在正文末尾）
-        check_duplicates: 可选，写入前查同名草稿（默认开，多花约十秒）
+        footer: 可选，文末署名/声明；显式传非空时优先于默认署名。知乎自带的创作
+                声明只有 6 个固定选项，自定义文案只能落在正文末尾。
+        auto_footer: 可选，默认 True：未显式传 footer 时自动追加内置 Mao 署名
+                （settings.default_footer，可用环境变量或本机 default_footer.txt 覆盖）；
+                传 False 且未传 footer 则不追加。
+        check_duplicates: 可选，写入前查同名草稿；None 表示用配置默认（默认开，
+                多花约十秒），显式 True/False 覆盖。
     """
     if not title.strip():
         return {"ok": False, "error": "标题不能为空"}
@@ -113,11 +137,15 @@ async def zhihu_save_draft(
     _, placeholders = extract_images(markdown)
     suggested = suggest_topics(markdown, title=title)
 
+    footer_text = resolve_footer(footer, auto_footer, settings.default_footer)
+    footer_source = "explicit" if (footer or "").strip() else ("default" if footer_text else "none")
+    check_dup = resolve_check_duplicates(check_duplicates, settings.check_duplicates_default)
+
     def work(page) -> dict:
         # 先看一眼草稿箱里有没有同名稿。放在最前面：一旦进了编辑器，页面就被
         # 覆盖成空白稿，再想去列表页核对就得另开页面
         duplicates: dict = {"count": 0, "ids": [], "scanned": 0}
-        if check_duplicates:
+        if check_dup:
             try:
                 browser.open_draft_list(page)
                 duplicates = browser.count_same_title(page, title)
@@ -145,12 +173,14 @@ async def zhihu_save_draft(
                 failed[extra] = str(exc)
 
         publish_state: dict[str, str] = {}
-        if footer.strip():
+        footer_error: str | None = None
+        if footer_text:
             try:
-                browser.append_footer(page, footer)
-                publish_state["footer"] = "文末声明已插入"
+                browser.append_footer(page, footer_text)
+                publish_state["footer"] = "文末署名已插入"
             except browser.ZhihuError as exc:
-                publish_state["footer"] = f"文末声明未插入：{exc}"
+                footer_error = str(exc)
+                publish_state["footer"] = f"文末署名未插入：{exc}"
         if cover:
             try:
                 publish_state["cover"] = browser.set_cover(page, cover)
@@ -158,9 +188,16 @@ async def zhihu_save_draft(
                 publish_state["cover"] = f"封面未设置：{exc}"
         publish_state["source"] = browser.source_status(page)
 
-        return {"url": browser.current_draft_url(page), "inserted": inserted,
+        draft_url = browser.current_draft_url(page)
+        try:
+            # 关浏览器前等正文长度稳定，给知乎异步自动保存留出时间，避免最后一段（含署名）没存上
+            browser.wait_draft_settled(page)
+        except Exception:  # noqa: BLE001 - 等待失败不影响已写入的草稿
+            pass
+        return {"url": draft_url, "inserted": inserted,
                 "failed": failed, "publish": publish_state,
-                "duplicates": duplicates}
+                "duplicates": duplicates,
+                "footer_error": footer_error, "footer_source": footer_source}
 
     try:
         result = await _in_browser(work)
@@ -189,6 +226,17 @@ async def zhihu_save_draft(
         },
         "下一步": "用 zhihu_prepublish 把封面/问题/声明/话题/来源填好并体检；发布由你自己在页面上点",
     }
+    footer_error = result.get("footer_error")
+    out["footer_status"] = {
+        "applied": bool(footer_text) and not footer_error,
+        "source": result.get("footer_source", "none"),
+        "error": footer_error,
+    }
+    if footer_error:
+        out.setdefault("warnings", []).append(
+            f"文末署名没插进去：{footer_error}。草稿已保存，可在页面手动补，"
+            "或对该草稿调用 zhihu_prepublish(footer=...) 补插。"
+        )
     if dup_count:
         out["提醒"] = (f"草稿箱里原来就有 {dup_count} 条同名草稿，连同这条共 {dup_count + 1} 条。"
                        f"定稿后可以用 zhihu_delete_draft 清掉多余的（两步式，需要你确认）")
@@ -315,6 +363,7 @@ async def zhihu_prepublish(
     declaration: str = "",
     topics: list[str] | None = None,
     source: str = "",
+    footer: str = "",
 ) -> dict:
     """把发布设置全部填好，做一次发布前体检，然后停下来等你自己点发布。
 
@@ -332,12 +381,19 @@ async def zhihu_prepublish(
         declaration: 可选，创作声明，如「包含 AI 辅助创作」
         topics: 可选，话题列表（要知乎话题库里的标准名）
         source: 可选，内容来源：官方网站 / 新闻报道 / 电视媒体 / 纸质媒体
+        footer: 可选，显式补插一段文末署名/声明到正文末尾（默认不补，保持本工具只填发布设置）
     """
     topic_list = topics or (suggest_topics(markdown) if markdown else [])
 
     def work(page) -> dict:
         browser.open_draft(page, draft_url)
         state: dict[str, str] = {}
+        if footer.strip():
+            try:
+                browser.append_footer(page, footer.strip())
+                state["footer"] = "文末署名已补插"
+            except browser.ZhihuError as exc:
+                state["footer"] = f"文末署名未插入：{exc}"
         if cover:
             try:
                 state["cover"] = browser.set_cover(page, cover)

@@ -11,6 +11,23 @@ def _home() -> Path:
     return Path(os.environ.get("ZHIHU_MCP_HOME", Path.home() / ".zhihu-mcp")).expanduser()
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    """读布尔型环境变量；未设置或为空时回落到 default。"""
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on", "y")
+
+
+# 开源包内置的中性文末署名（不硬编码特定助手名）。作者本机可在
+# ~/.zhihu-mcp/default_footer.txt 放完整版覆盖，或用 ZHIHU_MCP_DEFAULT_FOOTER 覆盖。
+DEFAULT_FOOTER_TEXT = (
+    "本文由 AI 助手协助整理、校对排版，成稿经开源的 zhihu-mcp 工具提交"
+    "（Mao，Apache-2.0，https://gitee.com/nclangfu/zhihu-mcp）；"
+    "问题定位、判断与结论均由作者本人确认。"
+)
+
+
 @dataclass(frozen=True)
 class Settings:
     home: Path = field(default_factory=_home)
@@ -41,6 +58,13 @@ class Settings:
     sel_cover_button: str = "text=发布设置"
     sel_login_hint: str = "text=扫码登录"
 
+    # save_draft 默认是否自动追加文末署名（显式传 footer 时永远优先）。
+    auto_footer_default: bool = True
+    # 写入草稿前是否默认扫一遍同名草稿（调试高频保存时可用环境变量关掉省约十秒）。
+    check_duplicates_default: bool = True
+    # 默认文末署名；优先级：环境变量 ZHIHU_MCP_DEFAULT_FOOTER > 本机 default_footer.txt > 内置常量。
+    default_footer: str = DEFAULT_FOOTER_TEXT
+
     def __post_init__(self) -> None:
         home = self.home
         object.__setattr__(self, "browser_profile", home / "profile")
@@ -49,6 +73,21 @@ class Settings:
         object.__setattr__(self, "preview_dir", home / "previews")
         home.mkdir(parents=True, exist_ok=True)
         self.preview_dir.mkdir(parents=True, exist_ok=True)
+
+        object.__setattr__(self, "auto_footer_default",
+                           _env_bool("ZHIHU_MCP_AUTO_FOOTER", self.auto_footer_default))
+        object.__setattr__(self, "check_duplicates_default",
+                           _env_bool("ZHIHU_MCP_CHECK_DUPLICATES", self.check_duplicates_default))
+
+        env_footer = os.environ.get("ZHIHU_MCP_DEFAULT_FOOTER", "").strip()
+        if env_footer:
+            object.__setattr__(self, "default_footer", env_footer)
+        else:
+            footer_file = home / "default_footer.txt"
+            if footer_file.exists():
+                file_footer = footer_file.read_text(encoding="utf-8").strip()
+                if file_footer:
+                    object.__setattr__(self, "default_footer", file_footer)
 
     @classmethod
     def from_env(cls) -> "Settings":

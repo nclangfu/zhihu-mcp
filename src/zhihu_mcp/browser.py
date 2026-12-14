@@ -157,6 +157,32 @@ def current_draft_url(page: Any, timeout_s: int = 20) -> str:
     return ""
 
 
+def wait_draft_settled(page: Any, timeout_s: int = 15, stable_ms: int = 500) -> bool:
+    """关浏览器前等正文长度稳定，给知乎异步自动保存留出时间。
+
+    不依赖知乎“已保存”文案（改版会变）：连续两次采样正文 innerText 长度不变，
+    即认为粘贴/重排已完成，再补一个短等待让保存请求发出。超时只返回 False，
+    不抛异常——草稿是否真的存上，应由后续打开草稿核对，而不是在这里中断主流程。
+    """
+    deadline = time.time() + timeout_s
+    last_len = -1
+    stable_since: float | None = None
+    while time.time() < deadline:
+        cur = body_text_length(page)
+        now = time.time()
+        if cur == last_len:
+            if stable_since is None:
+                stable_since = now
+            elif now - stable_since >= stable_ms / 1000.0:
+                page.wait_for_timeout(800)
+                return True
+        else:
+            stable_since = None
+            last_len = cur
+        page.wait_for_timeout(300)
+    return False
+
+
 def open_draft(page: Any, draft_url: str) -> None:
     """打开已存在的草稿编辑页。
 
