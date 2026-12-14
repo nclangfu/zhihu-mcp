@@ -15,7 +15,7 @@
 1. **排版不散**。标题、加粗、行内代码、代码块、表格、引用、嵌套列表，粘进知乎编辑器后是什么样，发布出来就是什么样；四张图各就各位，不会挤成一团或凭空消失。
 2. **发布这一步不代替人**。工具只负责填草稿、填发布设置、做发布前体检，代码里没有任何点「发布」的路径，最后那一下必须你自己在浏览器里点。
 
-> 状态：V1.0.0 已发布到 PyPI（[zhihu-mcp-mao](https://pypi.org/project/zhihu-mcp-mao/)）。渲染层 22 个 + 服务层纯逻辑 6 个单元测试覆盖；浏览器层需要在你自己机器上跑一次 `selfcheck` 校准（知乎改版频繁，选择器可能变）。见 [docs/适配指南.md](docs/适配指南.md)。
+> 状态：V1.1.0 已发布到 PyPI（[zhihu-mcp-mao](https://pypi.org/project/zhihu-mcp-mao/)）。V1.1.0 新增常驻浏览器会话（工具返回后窗口停留草稿页、下次调用复用免冷启动）与 `zhihu_close_browser`/`zhihu_browser_status` 两个工具，`zhihu_save_draft` 默认追加 Mao 署名。渲染层 22 个 + 服务层纯逻辑 6 个单元测试覆盖；浏览器层需要在你自己机器上跑一次 `selfcheck` 校准（知乎改版频繁，选择器可能变）。见 [docs/适配指南.md](docs/适配指南.md)。
 
 ## 它解决的具体问题
 
@@ -36,13 +36,13 @@
 > - PyPI 上另有第三方包 **`zhihu-mcp`**（作者 KrisTHL181，仓库 [`KrisTHL181/zhihu-toolkit`](https://github.com/KrisTHL181/zhihu-toolkit)，是 `zhihu-toolkit[mcp]` 的别名），它同样提供 `zhihu_mcp` 模块。**请勿在同一个 Python 环境中同时安装本包 `zhihu-mcp-mao` 与第三方 `zhihu-mcp`**，否则 `import zhihu_mcp` 会因模块文件同名而互相覆盖、行为不确定。
 > - 本项目（[`nclangfu/zhihu-mcp`](https://github.com/nclangfu/zhihu-mcp)，南昌浪芙科技有限公司）与该第三方包**无关联、非其官方版本**。
 
-### 方式一：PyPI 安装（推荐，V1.0.0 已发布）
+### 方式一：PyPI 安装（推荐，V1.1.0 已发布）
 
 ```powershell
 pip install zhihu-mcp-mao
 ```
 
-安装后 `python -c "import zhihu_mcp; print(zhihu_mcp.__version__)"` 应输出 `1.0.0`。`zhihu-mcp` 是 stdio MCP 服务入口，由 AI 客户端拉起；直接在终端运行会等待 stdin，没有交互式 `--help` 输出属正常。
+安装后 `python -c "import zhihu_mcp; print(zhihu_mcp.__version__)"` 应输出 `1.1.0`。`zhihu-mcp` 是 stdio MCP 服务入口，由 AI 客户端拉起；直接在终端运行会等待 stdin，没有交互式 `--help` 输出属正常。
 
 ### 方式二：源码安装（开发 / 国内 Gitee）
 
