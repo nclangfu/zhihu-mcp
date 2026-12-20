@@ -276,7 +276,7 @@ LAYOUT_JS = r"""() => {
         const box = document.createElement('div');
         box.id = 'zh-tools';
         Object.assign(box.style, {
-            position: 'fixed', left: '16px', top: '64%', width: '168px',
+            position: 'fixed', left: '16px', top: '50%', width: '168px',
             zIndex: '2147483002', display: 'flex', alignItems: 'center',
             justifyContent: 'center', gap: '10px', background: '#fff',
             borderRadius: '10px', padding: '7px 10px',
@@ -306,7 +306,7 @@ LAYOUT_JS = r"""() => {
         const dock = document.getElementById('zh-tools');
         const cw = dock ? dock.getBoundingClientRect() : null;
         const p1 = findBtn('发布') || findBtn('更新'), p2 = findBtn('预览');
-        const topY = 'calc(64% + 56px)';
+        const topY = 'calc(50% + 56px)';
         // 预览贴工具条的左边、发布贴右边，中间自然留白，三者两端对齐
         if (p2) Object.assign(p2.style, {
             position: 'fixed', left: ((cw ? cw.left : 16) - (parseFloat(getComputedStyle(p2).marginLeft) || 0)) + 'px', top: topY,
