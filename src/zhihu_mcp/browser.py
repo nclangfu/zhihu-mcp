@@ -303,23 +303,30 @@ LAYOUT_JS = r"""() => {
 
     window.__zhihuLayout = () => {
         buildBar();
-        const p1 = findBtn('发布'), p2 = findBtn('预览');
+        const dock = document.getElementById('zh-tools');
+        const cw = dock ? dock.getBoundingClientRect() : null;
+        const p1 = findBtn('发布') || findBtn('更新'), p2 = findBtn('预览');
+        const topY = 'calc(64% + 56px)';
+        // 预览贴工具条的左边、发布贴右边，中间自然留白，三者两端对齐
         if (p2) Object.assign(p2.style, {
-            position: 'fixed', left: '44px', top: 'calc(64% + 56px)',
+            position: 'fixed', left: (cw ? cw.left : 16) + 'px', top: topY,
             bottom: 'auto', right: 'auto', zIndex: '2147483001',
             background: '#fff', border: '1px solid #ebebeb',
             boxShadow: '0 4px 14px rgba(0,0,0,.10)'
         });
-        if (p1) Object.assign(p1.style, {
-            position: 'fixed', left: '104px', top: 'calc(64% + 56px)',
-            bottom: 'auto', right: 'auto', zIndex: '2147483001',
-            boxShadow: '0 6px 18px rgba(0,90,255,.30)'
-        });
+        if (p1) {
+            const pw = p1.getBoundingClientRect().width || 60;
+            Object.assign(p1.style, {
+                position: 'fixed', left: ((cw ? cw.right : 184) - pw) + 'px', top: topY,
+                bottom: 'auto', right: 'auto', zIndex: '2147483001',
+                boxShadow: '0 6px 18px rgba(0,90,255,.30)'
+            });
+        }
         const corner = document.querySelector('.CornerButtons');
         if (corner) Object.assign(corner.style, {bottom: '170px', top: 'auto', right: '20px'});
         const we = wordEl(), ws = document.getElementById('zh-word');
         if (we && ws) ws.textContent = we.innerText.trim().replace('字数：', '字数 ');
-        const box = document.getElementById('zh-tools');
+        const box = dock;
         const R = el => { const r = el && el.getBoundingClientRect();
             return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null; };
         const inView = el => { const r = el && el.getBoundingClientRect();
