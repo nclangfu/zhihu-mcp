@@ -265,6 +265,92 @@ def _atexit_close_session() -> None:
 atexit.register(_atexit_close_session)
 
 
+LAYOUT_JS = r"""() => {
+    const findBtn = t => Array.from(document.querySelectorAll('button'))
+        .find(b => (b.innerText || '').trim() === t);
+    const wordEl = () => Array.from(document.querySelectorAll('div'))
+        .find(d => /^字数：\d+/.test((d.innerText || '').trim()));
+
+    const buildBar = () => {
+        if (document.getElementById('zh-tools')) return;
+        const box = document.createElement('div');
+        box.id = 'zh-tools';
+        Object.assign(box.style, {
+            position: 'fixed', left: '56px', top: '64%', width: '250px',
+            zIndex: '2147483002', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', gap: '10px', background: '#fff',
+            borderRadius: '10px', padding: '7px 10px',
+            boxShadow: '0 6px 20px rgba(0,0,0,.14)', fontSize: '12px',
+            color: '#8590a6', fontFamily: '-apple-system,BlinkMacSystemFont,sans-serif',
+            whiteSpace: 'nowrap', boxSizing: 'border-box'
+        });
+        const mk = (label, fn) => {
+            const b = document.createElement('button');
+            b.textContent = label;
+            Object.assign(b.style, {border: '1px solid #ebebeb', background: '#fff',
+                borderRadius: '6px', padding: '5px 10px', fontSize: '12px',
+                color: '#444', cursor: 'pointer'});
+            b.onclick = fn;
+            return b;
+        };
+        box.appendChild(mk('↑ 回到顶部', () => window.scrollTo({top: 0, behavior: 'smooth'})));
+        const w = document.createElement('span');
+        w.id = 'zh-word';
+        w.style.color = '#8590a6';
+        box.appendChild(w);
+        document.body.appendChild(box);
+    };
+
+    window.__zhihuLayout = () => {
+        buildBar();
+        const p1 = findBtn('发布'), p2 = findBtn('预览');
+        if (p2) Object.assign(p2.style, {
+            position: 'fixed', left: '114px', top: 'calc(64% + 56px)',
+            bottom: 'auto', right: 'auto', zIndex: '2147483001',
+            background: '#fff', border: '1px solid #ebebeb',
+            boxShadow: '0 4px 14px rgba(0,0,0,.10)'
+        });
+        if (p1) Object.assign(p1.style, {
+            position: 'fixed', left: '187px', top: 'calc(64% + 56px)',
+            bottom: 'auto', right: 'auto', zIndex: '2147483001',
+            boxShadow: '0 6px 18px rgba(0,90,255,.30)'
+        });
+        const corner = document.querySelector('.CornerButtons');
+        if (corner) Object.assign(corner.style, {bottom: '170px', top: 'auto', right: '20px'});
+        const we = wordEl(), ws = document.getElementById('zh-word');
+        if (we && ws) ws.textContent = we.innerText.trim().replace('字数：', '字数 ');
+        const box = document.getElementById('zh-tools');
+        const R = el => { const r = el && el.getBoundingClientRect();
+            return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null; };
+        const inView = el => { const r = el && el.getBoundingClientRect();
+            return !!r && r.left >= 0 && r.top >= 0
+                && r.right <= window.innerWidth && r.bottom <= window.innerHeight; };
+        return {
+            dock: R(box), preview: R(p2), publish: R(p1),
+            allInView: inView(box) && inView(p1) && inView(p2),
+            cornerLifted: !!corner
+        };
+    };
+    if (window.__zhihuPinTimer) clearInterval(window.__zhihuPinTimer);
+    window.__zhihuPinTimer = setInterval(window.__zhihuLayout, 1200);
+    return window.__zhihuLayout();
+}"""
+
+
+def apply_layout(page: Any) -> dict:
+    """把发布/预览/回到顶部从底部那条被挤压的 bar 里搬到左侧空白区。
+
+    知乎编辑页底部 bar 距视口底只剩十来像素，浏览器窗口一变窄、任务栏一压就
+    点不到；它自身 z-index 又只有 1，很容易被正文盖住。这里做成常驻注入
+    （1.2 秒自愈一次，抗 React 重渲染），把操作搬到左侧中部，并顺手把右下角
+    .CornerButtons（回到顶部圆形按钮 + 知乎 AI 助手）上移，避免被任务栏吃掉。
+    """
+    try:
+        return page.evaluate(LAYOUT_JS) or {}
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 def open_editor(page: Any) -> None:
     page.goto(settings.editor_url, wait_until="domcontentloaded", timeout=45000)
     page.wait_for_timeout(1500)
@@ -280,6 +366,7 @@ def open_editor(page: Any) -> None:
             f"编辑器没加载出来（可能被风控拦了或选择器变了）。截图：{shot or '无'}。"
             f"选择器：{settings.sel_title}"
         ) from exc
+    apply_layout(page)
 
 
 def set_title(page: Any, title: str) -> None:
@@ -379,6 +466,7 @@ def open_draft(page: Any, draft_url: str) -> None:
         raise LoginRequired("知乎登录态失效，请运行 python -m zhihu_mcp.login 重新登录。")
     try:
         page.wait_for_selector(settings.sel_title, timeout=10000)
+        apply_layout(page)
         return
     except Exception:  # noqa: BLE001
         pass
@@ -404,6 +492,7 @@ def open_draft(page: Any, draft_url: str) -> None:
     except Exception as exc:  # noqa: BLE001
         shot = _fail_shot(page, "draft-not-ready")
         raise ZhihuError(f"草稿页没打开。截图：{shot or '无'}") from exc
+    apply_layout(page)
 
 
 def _image_count(page: Any) -> int:
@@ -1316,7 +1405,7 @@ def prepublish_checklist(page: Any) -> dict:
 
     data["ready"] = not blockers
     data["blockers"] = blockers
-    data["提醒"] = "自动填写到此为止。确认无误后请自己点页面右下角的「发布」"
+    data["提醒"] = "自动填写到此为止。确认无误后请自己点页面左侧的「发布」"
     return data
 
 

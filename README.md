@@ -15,7 +15,7 @@
 1. **排版不散**。标题、加粗、行内代码、代码块、表格、引用、嵌套列表，粘进知乎编辑器后是什么样，发布出来就是什么样；四张图各就各位，不会挤成一团或凭空消失。
 2. **发布这一步不代替人**。工具只负责填草稿、填发布设置、做发布前体检，代码里没有任何点「发布」的路径，最后那一下必须你自己在浏览器里点。
 
-> 状态：V1.1.0 已发布到 PyPI（[zhihu-mcp-mao](https://pypi.org/project/zhihu-mcp-mao/)）。V1.1.0 新增常驻浏览器会话（工具返回后窗口停留草稿页、下次调用复用免冷启动）与 `zhihu_close_browser`/`zhihu_browser_status` 两个工具，`zhihu_save_draft` 默认追加 Mao 署名。渲染层 22 个 + 服务层纯逻辑 6 个单元测试覆盖；浏览器层需要在你自己机器上跑一次 `selfcheck` 校准（知乎改版频繁，选择器可能变）。见 [docs/适配指南.md](docs/适配指南.md)。
+> 状态：V1.1.0 已发布到 PyPI（[zhihu-mcp-mao](https://pypi.org/project/zhihu-mcp-mao/)）。V1.2.0 新增 `zhihu_fix_layout`：把「发布 / 预览 / 回到顶部」从底部那条被挤压的操作栏搬到页面左侧中部常驻可见（打开编辑器时自动执行，1.2 秒自愈抗 React 重渲染），并移除已失效的 `zhihu_ai_image`。V1.1.0 引入常驻浏览器会话（工具返回后窗口停留草稿页、下次调用复用免冷启动）与 `zhihu_close_browser`/`zhihu_browser_status` 两个工具，`zhihu_save_draft` 默认追加 Mao 署名。渲染层 22 个 + 服务层纯逻辑 6 个单元测试覆盖；浏览器层需要在你自己机器上跑一次 `selfcheck` 校准（知乎改版频繁，选择器可能变）。见 [docs/适配指南.md](docs/适配指南.md)。
 
 ## 它解决的具体问题
 
@@ -94,7 +94,7 @@ Claude Desktop / Cherry Studio / Cline 等任何支持 MCP 的客户端，配置
 | `zhihu_prepublish` | 填好封面/投稿问题/创作声明/话题/内容来源，返回发布前体检（不点发布） | 会 |
 | `zhihu_set_publish_options` | 给已有草稿补发布设置（不用重写正文） | 会 |
 | `zhihu_source_options` | 列出「内容来源」可选类型 | 会 |
-| `zhihu_ai_image` | 用知乎自带的「AI 配图」生成图片并插入，配图兜底 | 会 |
+| `zhihu_fix_layout` | 把发布/预览/回到顶部搬到页面左侧中部常驻可见（打开编辑器时自动执行） | 会 |
 | `zhihu_upload_image` | 单张本地图插到当前草稿 | 会 |
 | `zhihu_upload_images` | 批量插图，单张失败重试 | 会 |
 | `zhihu_list_drafts` | 查本工具经手过的草稿记录 | 不会 |

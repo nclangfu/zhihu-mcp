@@ -336,6 +336,46 @@ async def zhihu_source_options() -> dict:
     return {"ok": True, "options": options}
 
 
+@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False))
+async def zhihu_fix_layout(draft_url: str = "") -> dict:
+    """把「发布 / 预览 / 回到顶部」从底部操作栏搬到页面左侧中部，常驻可见。
+
+    知乎编辑页底部那条栏距视口底只有十来像素，窗口一变窄、任务栏一压就点不到；
+    它自身 z-index 只有 1，也很容易被正文盖住。这个工具做三件事：
+    1) 在左侧中部生成常驻小工具条：回到顶部 + 实时字数；
+    2) 把原生「预览」「发布」按钮 fixed 到工具条下方并排（预览的下拉菜单会跟着锚点）；
+    3) 把右下角 .CornerButtons（回到顶部圆形按钮 + 知乎 AI 助手）整体上移 170px，
+       避免下面那个被任务栏吃掉。样式由 1.2 秒定时器自愈，抗 React 重渲染。
+
+    open_editor / open_draft 打开编辑页时会自动调用一次，一般不用手动调；
+    手动调用于页面被人为改乱后恢复。
+
+    Args:
+        draft_url: 可选，要摆的草稿；留空就用当前打开着的编辑页
+    """
+    def work(page) -> dict:
+        if draft_url:
+            browser.open_draft(page, draft_url)
+        return browser.apply_layout(page)
+
+    try:
+        data = await _in_browser(work)
+    except browser.LoginRequired as exc:
+        return {"ok": False, "error": str(exc), "action": "运行 python -m zhihu_mcp.login 登录后重试"}
+    except browser.ZhihuError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    if isinstance(data, dict) and data.get("error"):
+        return {"ok": False, "error": data["error"]}
+    return {
+        "ok": True,
+        "layout": data,
+        "说明": "发布/预览在左侧中部，预览下拉跟着锚点走；右下角两个原生按钮已上移。",
+    }
+
+
 @mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
 async def zhihu_upload_images(file_paths: list[str]) -> dict:
     """把本地图片逐张插入当前打开的草稿正文末尾（单张失败重试一次）。
@@ -455,7 +495,7 @@ async def zhihu_prepublish(
         "draft_url": result["url"] or draft_url,
         "publish_settings": result["settings"],
         "checklist": result["checklist"],
-        "下一步": "核对 checklist；没问题就自己点页面右下角的「发布」。工具不会代按",
+        "下一步": "核对 checklist；没问题就自己点页面左侧的「发布」。工具不会代按",
     }
 
 
@@ -475,27 +515,6 @@ async def zhihu_upload_image(file_path: str) -> dict:
     except browser.ZhihuError as exc:
         return {"ok": False, "error": str(exc)}
     return {"ok": True, **result, "用法": f"在 Markdown 里写 ![](<{result['url']}>)"}
-
-
-@mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
-async def zhihu_ai_image(prompt: str) -> dict:
-    """用知乎自带的「AI 配图」生成一张图并插到当前草稿末尾。
-
-    适合"没准备封面图/插图"的时候兜底。首次使用需要你本人在页面上勾选同意
-    《知乎 AI 配图功能使用条款》，工具不会代你勾选。
-
-    Args:
-        prompt: 图片描述，写得越具体越好
-    """
-    def work(page) -> dict:
-        browser.open_editor(page)
-        return {"status": browser.ai_image(page, prompt)}
-
-    try:
-        result = await _in_browser(work)
-    except browser.ZhihuError as exc:
-        return {"ok": False, "error": str(exc)}
-    return {"ok": True, **result}
 
 
 @mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False))
