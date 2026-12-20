@@ -309,15 +309,16 @@ LAYOUT_JS = r"""() => {
         const topY = 'calc(64% + 56px)';
         // 预览贴工具条的左边、发布贴右边，中间自然留白，三者两端对齐
         if (p2) Object.assign(p2.style, {
-            position: 'fixed', left: (cw ? cw.left : 16) + 'px', top: topY,
+            position: 'fixed', left: ((cw ? cw.left : 16) - (parseFloat(getComputedStyle(p2).marginLeft) || 0)) + 'px', top: topY,
             bottom: 'auto', right: 'auto', zIndex: '2147483001',
             background: '#fff', border: '1px solid #ebebeb',
             boxShadow: '0 4px 14px rgba(0,0,0,.10)'
         });
         if (p1) {
             const pw = p1.getBoundingClientRect().width || 60;
+            const ml1 = parseFloat(getComputedStyle(p1).marginLeft) || 0;
             Object.assign(p1.style, {
-                position: 'fixed', left: ((cw ? cw.right : 184) - pw) + 'px', top: topY,
+                position: 'fixed', left: ((cw ? cw.right : 184) - pw - ml1) + 'px', top: topY,
                 bottom: 'auto', right: 'auto', zIndex: '2147483001',
                 boxShadow: '0 6px 18px rgba(0,90,255,.30)'
             });
