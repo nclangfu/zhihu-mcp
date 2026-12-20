@@ -276,7 +276,7 @@ LAYOUT_JS = r"""() => {
         const box = document.createElement('div');
         box.id = 'zh-tools';
         Object.assign(box.style, {
-            position: 'fixed', left: '56px', top: '64%', width: '250px',
+            position: 'fixed', left: '16px', top: '64%', width: '168px',
             zIndex: '2147483002', display: 'flex', alignItems: 'center',
             justifyContent: 'center', gap: '10px', background: '#fff',
             borderRadius: '10px', padding: '7px 10px',
@@ -305,13 +305,13 @@ LAYOUT_JS = r"""() => {
         buildBar();
         const p1 = findBtn('发布'), p2 = findBtn('预览');
         if (p2) Object.assign(p2.style, {
-            position: 'fixed', left: '114px', top: 'calc(64% + 56px)',
+            position: 'fixed', left: '44px', top: 'calc(64% + 56px)',
             bottom: 'auto', right: 'auto', zIndex: '2147483001',
             background: '#fff', border: '1px solid #ebebeb',
             boxShadow: '0 4px 14px rgba(0,0,0,.10)'
         });
         if (p1) Object.assign(p1.style, {
-            position: 'fixed', left: '187px', top: 'calc(64% + 56px)',
+            position: 'fixed', left: '104px', top: 'calc(64% + 56px)',
             bottom: 'auto', right: 'auto', zIndex: '2147483001',
             boxShadow: '0 6px 18px rgba(0,90,255,.30)'
         });
@@ -940,11 +940,12 @@ def set_cover(page: Any, file_path: str) -> str:
             const box = document.querySelector('input.UploadPicture-input');
             if (!box) return false;
             let node = box.parentElement;
-            for (let i = 0; i < 4 && node; i++, node = node.parentElement) {
-                const img = node.querySelector('img');
-                if (img && img.naturalWidth > 20) return true;
+            for (let i = 0; i < 8 && node; i++, node = node.parentElement) {
+                if (node.querySelector && node.querySelector('img')) return true;
             }
-            return false;
+            // 缩略图有时挂在别的容器里，上传预览常是 blob: 图，拿它兜底
+            return Array.from(document.querySelectorAll('img'))
+                .some(im => (im.src || '').startsWith('blob:') && im.naturalWidth > 50);
         }""")
         if done:
             page.wait_for_timeout(1200)
@@ -1632,3 +1633,152 @@ def delete_drafts(page: Any, urls: list[str]) -> list[dict]:
         except Exception:  # noqa: BLE001
             pass
     return results
+
+
+# ---- 话题明细（1.2.0 从备份恢复：供 workbench / zhihu_probe_topics 使用）----
+
+def add_topics_detail(page: Any, topics: list[str]) -> dict:
+    """逐个添加话题，返回 {"added": [...], "missed": [{word, reason}]}。
+
+    话题候选项是下拉里一排 `<button class="css-gfrh4c">`，按钮文字就是知乎
+    话题库里的标准名（搜「Windows」出来的是「Windows 10」「Microsoft Windows」
+    这类）。选择规则是**只认同名或包含该词的候选**，找不到就跳过，不点第一条：
+    话题挂错比不挂更糟，宁可少挂一个，也不要给文章贴一个不相干的标签。回车无效。
+
+    没挂上的会带 reason 回给调用方——静默少一个话题是最糟的体验，人只看到
+    三个词进去、两个词挂上，却不知道为什么。
+    """
+    open_settings(page)
+    slots = topic_slots(page)
+    current = slots["count"]
+    added: list[str] = []
+    missed: list[dict] = []
+    for topic in topics:
+        try:
+            # 已经挂着的就跳过，免得重复点
+            if _topic_present(page, topic):
+                added.append(topic)
+                continue
+            if current >= 3:
+                missed.append({"word": topic,
+                               "reason": f"话题已满 3 个（当前 {current}），需先删一个再挂"})
+                continue
+            trigger = page.get_by_text("添加话题", exact=True)
+            if trigger.count():
+                trigger.first.click(force=True)
+                page.wait_for_timeout(600)
+            box = page.locator("input[placeholder*='搜索话题']").first
+            box.wait_for(state="visible", timeout=8000)
+            box.fill(topic)
+            page.wait_for_timeout(2200)
+
+            label = _pick_topic_candidate(page, topic)
+            if not label:
+                reason = ("两个字的话题必须完全同名，话题库里没有这个词"
+                          if len(topic.strip()) < 3 else "候选列表里没有能对上的话题")
+                missed.append({"word": topic, "reason": reason,
+                               "suggest": "用 zhihu_probe_topics 看真实候选名"})
+                continue
+            page.get_by_role("button", name=label, exact=True).first.click(force=True)
+            page.wait_for_timeout(1200)
+            if _topic_present(page, label):
+                added.append(label)
+                current += 1
+            else:
+                missed.append({"word": topic, "reason": f"点了候选「{label}」但没挂上"})
+        except Exception as exc:  # noqa: BLE001
+            missed.append({"word": topic, "reason": f"{type(exc).__name__}: {exc}"})
+    return {"added": added, "missed": missed}
+
+
+def topic_slots(page: Any) -> dict:
+    """当前话题栏挂了几个、满没满。
+
+    知乎上限 3 个；满额后「添加话题」按钮和搜索输入框都不渲染。任何要动话题的
+    操作都得先看这个，否则只会等到一个 8 秒超时，人却不知道为什么。
+    """
+    return page.evaluate("""() => {
+        const chips = Array.from(document.querySelectorAll('div.css-nut0iz'))
+            .map(d => (d.innerText || '').trim()).filter(Boolean);
+        const addBtn = Array.from(document.querySelectorAll('*'))
+            .some(e => (e.innerText || '').trim() === '添加话题' && (e.offsetWidth || e.offsetHeight));
+        return {count: chips.length, names: chips, full: chips.length >= 3, addButtonVisible: addBtn};
+    }""")
+
+
+def probe_topics(page: Any, words: list[str]) -> dict:
+    """话题探针：给一批词，返回知乎话题库里的真实候选名。
+
+    专治"加不上却不知道为什么"。add_topics 对两个字的话题要求完全同名——搜
+    「电脑」只出「电脑游戏」「电脑配件」，于是静默跳过，人只看到少了一个话题。
+    这里把每个词的候选摊开，让人或模型自己挑一个真实存在的词再挂。
+
+    返回 {"slots": 话题栏现状, "results": 每个词的候选}。话题满额时立刻返回
+    原因，不去等那 8 秒超时。
+    """
+    open_settings(page)
+    slots = topic_slots(page)
+    if slots["full"]:
+        return {
+            "slots": slots,
+            "results": [
+                {"word": w, "candidates": [], "exact": "",
+                 "note": f"话题已满 {slots['count']} 个（上限 3），先删掉一个才能再搜"}
+                for w in words
+            ],
+        }
+
+    results: list[dict] = []
+    for word in words:
+        item: dict = {"word": word, "candidates": [], "exact": "", "note": ""}
+        try:
+            trigger = page.get_by_text("添加话题", exact=True)
+            if trigger.count():
+                trigger.first.click(force=True)
+                page.wait_for_timeout(600)
+            box = page.locator("input[placeholder*='搜索话题']").first
+            box.wait_for(state="visible", timeout=8000)
+            box.fill(word)
+            page.wait_for_timeout(2200)
+
+            raw = [t.strip() for t in page.locator("button.css-gfrh4c").all_inner_texts()]
+            seen: set[str] = set()
+            uniq: list[str] = []
+            for text in raw:
+                if text and text not in seen:
+                    seen.add(text)
+                    uniq.append(text)
+            item["candidates"] = uniq[:12]
+            item["exact"] = word if word in uniq else ""
+            if not uniq:
+                item["note"] = "话题库无匹配"
+            elif not item["exact"]:
+                item["note"] = "无完全同名话题，需从候选里挑一个"
+            try:
+                box.fill("")
+                page.wait_for_timeout(300)
+            except Exception:  # noqa: BLE001 - 清空失败不影响结果
+                pass
+        except Exception as exc:  # noqa: BLE001
+            item["note"] = f"{type(exc).__name__}: {exc}"
+        results.append(item)
+    return {"slots": slots, "results": results}
+
+
+def count_blocks(page: Any) -> dict:
+    """统计正文结构，给草稿体检用（代码块、标题、列表、引用、表格、图片）。"""
+    return page.evaluate("""() => {
+        const root = document.querySelector('.public-DraftEditor-content') || document.body;
+        const txt = root.innerText || '';
+        return {
+            pre: root.querySelectorAll('pre').length,
+            code: root.querySelectorAll('code').length,
+            img: root.querySelectorAll('img').length,
+            h2: root.querySelectorAll('h2').length,
+            h3: root.querySelectorAll('h3').length,
+            li: root.querySelectorAll('li').length,
+            quote: root.querySelectorAll('blockquote').length,
+            table: root.querySelectorAll('table').length,
+            chars: txt.length,
+        };
+    }""")
