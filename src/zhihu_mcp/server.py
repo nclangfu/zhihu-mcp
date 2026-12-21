@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
 import anyio
 
@@ -255,9 +256,12 @@ async def zhihu_set_publish_options(
     markdown: str = "",
     cover: str = "",
     question: str = "",
+    question_related: list[int] | None = None,
+    question_level: str = "auto",
     declaration: str = "",
     topics: list[str] | None = None,
     source: str = "",
+    gift: bool | None = None,
 ) -> dict:
     """给已有草稿补发布设置：封面、投稿问题、创作声明、话题、内容来源。
 
@@ -268,17 +272,36 @@ async def zhihu_set_publish_options(
         markdown: 可选，正文 Markdown；只用来自动提炼话题，不写入
         cover: 可选，封面图本地路径
         question: 可选，投稿问题的搜索词（不是问题标题）。可以用「；」隔开多组，
-                  比如「回收站 删不掉；回收站 无法清空」，工具会逐组搜索、合并去重
-                  后按匹配度打分，低于阈值就不投，返回候选让人定
-        declaration: 可选，创作声明文案
+                  比如「回收站 删不掉；回收站 无法清空」，工具会逐组搜索、合并去重。
+                  **第一次调用只返回候选不投稿**，看过标题再用 question_related 指认
+        question_related: 可选，候选下标列表。只把这篇文章真能回答的那几条的下标
+                  放进来（如 [1, 4, 7]），工具会在里面按"关注多、回答少"取最高的投。
+                  不传就一条都不投——相关性工具判断不了，别指望它替你猜
+        question_level: 可选，这篇稿子处在哪一层，决定用什么筛候选：
+                  - `L3-L4`：常规手段已经失效（安全模式、命令行、PE 都试过）
+                  - `L1-L2`：普通排障，读者会直接说"回收站清不空"
+                  - `auto`（默认）：按话题里的措辞猜
+                  区别在筛法：L3-L4 的人往往已经不知道问题出在哪个对象上，只会说
+                  "这个文件删不掉"，这时用对象词（回收站/C盘）筛等于把最该找的人
+                  筛掉，所以改按症状词（删不掉/拒绝访问/安全模式）筛。
+        declaration: 可选，创作声明。**优先传语义值，不要写全称**：
+                  - `ai`   → 内容由 AI 参与撰写时用。知乎那项全称是
+                             「包含 AI 辅助创作 作者对内容负责」，本身已经包含
+                             "作者对内容负责"，不用再单独声明责任。
+                  - `none` → 纯自己写的内容用它，或干脆不传这个参数。
+                  - 其余按原文匹配：包含剧透 / 包含医疗建议 / 虚构创作 / 包含理财内容。
+                  要点：**自己写的内容不要挂 AI 声明**，挂了等于误标成 AI 生成。
         topics: 可选，话题列表；留空且给了 markdown 就自动提炼
         source: 可选，内容来源类型；留空只做校验提示
+        gift: 可选，送礼物开关。**这是读者送、作者收的收益入口**，不是作者花钱；
+              True 开启（读者可送）、False 关闭、不传就不碰。读者觉得文章不行
+              自然不会送，开关本身没副作用，所以这里不做自动判断，由调用方决定。
     """
     topic_list = topics or (suggest_topics(markdown) if markdown else [])
 
     def work(page) -> dict:
         browser.open_draft(page, draft_url)
-        state: dict[str, str] = {}
+        state: dict[str, Any] = {}
         if cover:
             try:
                 state["cover"] = browser.set_cover(page, cover)
@@ -287,10 +310,28 @@ async def zhihu_set_publish_options(
         if question:
             try:
                 hint = " ".join(topic_list or []) or question
-                picked = browser.set_question(page, question, hint=hint)
-                state["question"] = (f"已投稿：{picked['picked']}（匹配分 {picked['score']}）"
-                                     if picked.get("picked") else
-                                     f"未投稿：{picked.get('reason', '匹配度不够')}")
+                picked = browser.set_question(page, question, hint=hint,
+                                              related=question_related,
+                                              level=question_level)
+                if picked.get("picked"):
+                    state["question"] = (f"已投稿：{picked['picked']}"
+                                         f"（{picked['answers']}答/{picked['followers']}关注，"
+                                         f"{picked.get('verdict', '')}）")
+                    if picked.get("topics"):
+                        state["question_topics"] = picked["topics"]
+                        state["question_topics_hint"] = (
+                            "这个问题自带的话题。想挂的话直接把词传给 topics 参数，"
+                            "比自己猜准——实测同一篇稿子，正文词频出来的是「条目」"
+                            "「文件」「目录」，而问题自带的是「Microsoft Windows」"
+                            "「电脑知识」「桌面文件删不掉」")
+                else:
+                    state["question"] = f"未投稿：{picked.get('need') or picked.get('reason', '')}"
+                # 整张表原样交出去，不缩成一句话：
+                # 上游 AI 拿着自己的正文来匹配，靠的正是日期、方向、是否已被答完、
+                # 问题描述这些证据。拼成"[5] 标题（5答/5关注）"等于把证据删了。
+                state["question_candidates"] = picked.get("candidates", [])
+                state["question_level"] = picked.get("level", "")
+                state["article_intent"] = picked.get("article_intent", "")
             except browser.ZhihuError as exc:
                 state["question"] = f"投稿未设置：{exc}"
         if declaration:
@@ -312,6 +353,11 @@ async def zhihu_set_publish_options(
                 state["source"] = f"来源未标注：{exc}"
         else:
             state["source"] = browser.source_status(page)
+        if gift is not None:
+            try:
+                state["gift"] = browser.set_gift(page, gift)
+            except browser.ZhihuError as exc:
+                state["gift"] = f"送礼物未设置：{exc}"
         return state
 
     try:
@@ -337,7 +383,7 @@ async def zhihu_source_options() -> dict:
 
 
 @mcp.tool(annotations=_ann(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False))
-async def zhihu_fix_layout(draft_url: str = "") -> dict:
+async def zhihu_fix_layout(draft_url: str = "", publish_label: str = "", preview_label: str = "") -> dict:
     """把「发布 / 预览 / 回到顶部」从底部操作栏搬到页面左侧中部，常驻可见。
 
     知乎编辑页底部那条栏距视口底只有十来像素，窗口一变窄、任务栏一压就点不到；
@@ -350,13 +396,24 @@ async def zhihu_fix_layout(draft_url: str = "") -> dict:
     open_editor / open_draft 打开编辑页时会自动调用一次，一般不用手动调；
     手动调用于页面被人为改乱后恢复。
 
+    **知乎改版时的自愈约定**：按钮定位是三级匹配——完全一致 → 短文本包含
+    （≤4 字且不含"设置/定时/草稿"）→ class 含 Publish/Preview。三级都没命中时，
+    返回结果里会带 `missing`、`buttons`（页面上所有可见按钮的文案与 class）和
+    `hint`。此时请从 buttons 里挑出真正的发布(或更新)与预览按钮，把它们的文案
+    填进 publish_label / preview_label 再调一次本工具，注入逻辑就会按新文案定位，
+    不需要改代码。
+
     Args:
         draft_url: 可选，要摆的草稿；留空就用当前打开着的编辑页
+        publish_label: 可选，发布按钮的实际文案（改版后从返回的 buttons 里取）
+        preview_label: 可选，预览按钮的实际文案（同上）
     """
     def work(page) -> dict:
         if draft_url:
             browser.open_draft(page, draft_url)
-        return browser.apply_layout(page)
+        override = {k: v for k, v in
+                    (("publish", publish_label), ("preview", preview_label)) if v}
+        return browser.apply_layout(page, override or None)
 
     try:
         data = await _in_browser(work)
@@ -406,10 +463,13 @@ async def zhihu_prepublish(
     markdown: str = "",
     cover: str = "",
     question: str = "",
+    question_related: list[int] | None = None,
+    question_level: str = "auto",
     declaration: str = "",
     topics: list[str] | None = None,
     source: str = "",
     footer: str = "",
+    gift: bool | None = None,
 ) -> dict:
     """把发布设置全部填好，做一次发布前体检，然后停下来等你自己点发布。
 
@@ -422,18 +482,27 @@ async def zhihu_prepublish(
         markdown: 可选，正文 Markdown；只用来自动提炼话题，不写入
         cover: 可选，封面图本地路径
         question: 可选，投稿问题的搜索词（不是问题标题）。可用「；」隔开多组，
-                  如「回收站 删不掉；回收站 无法清空」，工具会逐组搜索、合并去重
-                  后按与文章标题的匹配度打分，低于阈值就不投，只返回候选
-        declaration: 可选，创作声明，如「包含 AI 辅助创作」
+                  如「回收站 删不掉；回收站 无法清空」，工具会逐组搜索、合并去重。
+                  **第一次调用只返回候选，不投稿**
+        question_related: 可选，候选下标列表（如 [1, 4, 7]）。看过候选标题后，只把
+                  这篇文章真能回答的那几条放进来，工具在它们中间按"关注多、回答少"
+                  挑价值最高的投。不传就一条都不投——相关性工具判断不了
+        question_level: 可选，这篇稿子处在哪一层（`L3-L4` = 安全模式/命令行/PE
+                  都试过，`L1-L2` = 普通排障，`auto` = 按话题猜）。L3-L4 时不用
+                  对象词（回收站/C盘）筛候选，改按症状词（删不掉/拒绝访问/安全模式）
+        declaration: 可选，创作声明。用语义值：`ai` = 有 AI 参与撰写（对应知乎
+                  「包含 AI 辅助创作 作者对内容负责」，已含责任声明）；`none` =
+                  纯自己写，或直接不传。自己写的内容别挂 AI 声明，那是误标。
         topics: 可选，话题列表（要知乎话题库里的标准名）
         source: 可选，内容来源：官方网站 / 新闻报道 / 电视媒体 / 纸质媒体
         footer: 可选，显式补插一段文末署名/声明到正文末尾（默认不补，保持本工具只填发布设置）
+        gift: 可选，送礼物开关（读者送、作者收）；True 开、False 关、不传不碰
     """
     topic_list = topics or (suggest_topics(markdown) if markdown else [])
 
     def work(page) -> dict:
         browser.open_draft(page, draft_url)
-        state: dict[str, str] = {}
+        state: dict[str, Any] = {}
         if footer.strip():
             try:
                 browser.append_footer(page, footer.strip())
@@ -448,14 +517,26 @@ async def zhihu_prepublish(
         if question:
             try:
                 hint = " ".join(topic_list or []) or question
-                picked = browser.set_question(page, question, hint=hint)
+                picked = browser.set_question(page, question, hint=hint,
+                                              related=question_related,
+                                              level=question_level)
                 if picked.get("picked"):
-                    state["question"] = f"已选：{picked['picked']}（匹配分 {picked['score']}）"
+                    state["question"] = (f"已选：{picked['picked']}"
+                                         f"（{picked['answers']}答/{picked['followers']}关注，"
+                                         f"{picked.get('verdict', '')}）")
+                    if picked.get("topics"):
+                        state["question_topics"] = picked["topics"]
+                        state["question_topics_hint"] = (
+                            "这个问题自带的话题。想挂的话直接把词传给 topics 参数，"
+                            "比自己猜准——实测同一篇稿子，正文词频出来的是「条目」"
+                            "「文件」「目录」，而问题自带的是「Microsoft Windows」"
+                            "「电脑知识」「桌面文件删不掉」")
                 else:
-                    state["question"] = f"没选：{picked.get('reason', '匹配度不够')}"
-                state["question_candidates"] = "；".join(
-                    f"{c['title']}（{c['answers']}答/{c['followers']}关注，{c['score']}分）"
-                    for c in picked.get("candidates", [])[:3])
+                    state["question"] = f"没选：{picked.get('need') or picked.get('reason', '')}"
+                # 整张表原样交出去，见 zhihu_set_publish_options 里的说明
+                state["question_candidates"] = picked.get("candidates", [])
+                state["question_level"] = picked.get("level", "")
+                state["article_intent"] = picked.get("article_intent", "")
             except browser.ZhihuError as exc:
                 state["question"] = f"投稿未设置：{exc}"
         if declaration:
@@ -475,6 +556,11 @@ async def zhihu_prepublish(
                 state["source"] = browser.add_source(page, source)
             except browser.ZhihuError as exc:
                 state["source"] = f"来源未标注：{exc}"
+        if gift is not None:
+            try:
+                state["gift"] = browser.set_gift(page, gift)
+            except browser.ZhihuError as exc:
+                state["gift"] = f"送礼物未设置：{exc}"
 
         return {"settings": state, "checklist": browser.prepublish_checklist(page),
                 "url": page.url.split("?")[0]}

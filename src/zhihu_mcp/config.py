@@ -37,6 +37,9 @@ class Settings:
     draft_store: Path = field(init=False)
     delete_store: Path = field(init=False)
     preview_dir: Path = field(init=False)
+    # 浏览器临时目录：Chromium 的 scoped_dir*、下载中转文件都落在这里，
+    # 不往系统 %TEMP% 里扔。进程被强杀留下的残渣也在这个目录内，下次启动清掉。
+    tmp_dir: Path = field(init=False)
     editor_url: str = "https://zhuanlan.zhihu.com/write"
     draft_list_url: str = "https://www.zhihu.com/creator/manage/creation/draft"
     confirm_ttl_seconds: int = 600   # 删除授权票有效期（十分钟）
@@ -74,8 +77,10 @@ class Settings:
         object.__setattr__(self, "draft_store", home / "drafts.json")
         object.__setattr__(self, "delete_store", home / "delete_tickets.json")
         object.__setattr__(self, "preview_dir", home / "previews")
+        object.__setattr__(self, "tmp_dir", home / "tmp")
         home.mkdir(parents=True, exist_ok=True)
         self.preview_dir.mkdir(parents=True, exist_ok=True)
+        self.tmp_dir.mkdir(parents=True, exist_ok=True)
 
         object.__setattr__(self, "auto_footer_default",
                            _env_bool("ZHIHU_MCP_AUTO_FOOTER", self.auto_footer_default))
