@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from zhihu_mcp.render import apply_image_urls, local_image_paths, to_html, render_inline
+from zhihu_mcp.render import (
+    apply_image_urls,
+    extract_images,
+    local_image_paths,
+    to_html,
+    render_inline,
+)
 
 
 def test_heading_levels():
@@ -142,6 +148,27 @@ def test_apply_image_urls_replaces_both_slash_styles():
 def test_apply_image_urls_keeps_unmapped_src():
     fragment = '<p><img src="https://pic1.zhimg.com/x.jpg"></p>'
     assert apply_image_urls(fragment, {"other.png": "https://cdn/1.jpg"}) == fragment
+
+
+def test_extract_images_skips_code_examples():
+    """代码块和行内代码里的图片语法是示例，不能被当成真图片去上传。"""
+    md = (
+        "正文第一段\n\n"
+        "比如这样写 `![图注](本地路径)` 就是示例\n\n"
+        "```markdown\n![x](a.png)\n```\n\n"
+        "![真图](real.png)\n"
+    )
+    out, images = extract_images(md)
+    assert len(images) == 1, f"应只认出 1 张真图，实际 {len(images)}"
+    assert images[0]["src"] == "real.png", images[0]
+    assert "![图注](本地路径)" in out, "行内代码里的示例被吞掉了"
+    assert "![x](a.png)" in out, "代码块里的示例被吞掉了"
+    assert "[[zhihu-img-0]]" in out
+
+
+def test_local_image_paths_skips_code_examples():
+    md = "`![a](fake.png)`\n\n```\n![b](also-fake.png)\n```\n\n![c](real.png)\n"
+    assert local_image_paths(md) == ["real.png"]
 
 
 if __name__ == "__main__":

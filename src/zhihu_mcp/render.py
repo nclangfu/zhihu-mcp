@@ -27,10 +27,32 @@ _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _ITALIC = re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)")
 _STRIKE = re.compile(r"~~(.+?)~~")
+_CODE_FENCE = re.compile(r"```.*?```", re.S)
 
 
 def _escape(text: str) -> str:
     return _html.escape(text, quote=False)
+
+
+def _mask_code(markdown: str) -> tuple[str, list[str]]:
+    """把围栏代码块和行内代码临时摘出来，留 \x01n\x01 占位。
+
+    代码块里出现的 ![图注](路径) 多半是在举例子、写文档，不是真的插图。
+    不摘掉的话，extract_images 会把它当成真图片去上传，报"图片不存在"。
+    """
+    stashed: list[str] = []
+
+    def _stash(m: re.Match[str]) -> str:
+        stashed.append(m.group(0))
+        return f"\x01{len(stashed) - 1}\x01"
+
+    masked = _CODE_FENCE.sub(_stash, markdown)
+    masked = _INLINE_CODE.sub(_stash, masked)
+    return masked, stashed
+
+
+def _unmask(text: str, stashed: list[str]) -> str:
+    return re.sub(r"\x01(\d+)\x01", lambda m: stashed[int(m.group(1))], text)
 
 
 def render_inline(text: str) -> str:
@@ -210,9 +232,13 @@ def to_html(markdown: str) -> str:
 
 
 def local_image_paths(markdown: str) -> list[str]:
-    """按出现顺序取出正文里所有本地图片路径（http/https 除外）。"""
+    """按出现顺序取出正文里所有本地图片路径（http/https 除外）。
+
+    代码块和行内代码里提到的图片语法不算，那是示例文本。
+    """
+    masked, _stashed = _mask_code(markdown)
     seen: list[str] = []
-    for m in _IMAGE.finditer(markdown):
+    for m in _IMAGE.finditer(masked):
         src = m.group(2).strip("<>")
         if src.startswith(("http://", "https://", "data:")):
             continue
@@ -230,6 +256,7 @@ def extract_images(markdown: str) -> tuple[str, list[dict[str, str]]]:
     我们完全不碰。返回 (去掉图片的 markdown, [{token, alt, src}])。
     """
     images: list[dict[str, str]] = []
+    masked, stashed = _mask_code(markdown)
 
     def repl(m: re.Match[str]) -> str:
         src = m.group(2).strip("<>")
@@ -239,7 +266,7 @@ def extract_images(markdown: str) -> tuple[str, list[dict[str, str]]]:
         images.append({"token": f"[[zhihu-img-{idx}]]", "alt": m.group(1).strip(), "src": src})
         return f"[[zhihu-img-{idx}]]"
 
-    return _IMAGE.sub(repl, markdown), images
+    return _unmask(_IMAGE.sub(repl, masked), stashed), images
 
 
 _TOPIC_SPLIT = re.compile(r"[，、。；：！？,.;:!?（）()\[\]「」《》\s/]+")

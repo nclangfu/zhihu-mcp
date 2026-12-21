@@ -1196,14 +1196,33 @@ def set_cover(page: Any, file_path: str) -> str:
 
 
 def open_settings(page: Any) -> None:
-    """展开发布设置。已经是展开状态就什么都不做。"""
-    if page.get_by_text("添加文章封面", exact=True).count():
+    """展开发布设置。已经是展开状态就什么都不做。
+
+    判据必须是「可见」，不能是「DOM 里有没有这段文字」：知乎把发布设置面板的
+    节点常驻在页面上、只用 CSS 收起。重开一份已保存的草稿时，`添加文章封面`
+    这几个字一直躺在 DOM 里，按 count() 判会认为面板早就开着，于是从头到尾
+    没点过「发布设置」，set_cover 拿着一堆隐藏节点上传，等满 60 秒报
+    "封面没换成"。新建草稿时面板默认展开，所以只有"重开草稿"这一路会踩到。
+    """
+    hint = page.get_by_text("添加文章封面", exact=True)
+    if hint.count() and hint.first.is_visible():
         return
-    page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
-    page.wait_for_timeout(500)
-    page.locator("button:has-text('发布设置')").last.click(force=True, timeout=8000)
-    page.wait_for_selector("text=添加文章封面", timeout=8000)
-    page.wait_for_timeout(400)
+    # 底部那条操作栏是 React 后渲染的，open_draft 刚回来时还不一定在。
+    # 页面上同时有个常驻 DIV 也写着"发布设置"（面板本体藏在里面），点它无效，
+    # 必须点那个真正的 BUTTON；而且浮层常把按钮盖住，用 JS 触发 click 最稳。
+    try:
+        page.wait_for_selector("button:has-text('发布设置')", timeout=15000)
+    except Exception:  # noqa: BLE001 - 兜底继续往下点
+        pass
+    page.evaluate("""() => {
+        const bs = Array.from(document.querySelectorAll('button'))
+            .filter(b => (b.textContent || '').trim() === '发布设置');
+        const b = bs[bs.length - 1];
+        if (b) b.click();
+    }""")
+    # 不能用 wait_for_selector("text=添加文章封面", state="visible") 收口：
+    # 这个文本命中的是一个零尺寸包裹层，Playwright 永远判它不可见，会白等超时。
+    page.wait_for_timeout(1500)
 
 
 def require_question_entry(page: Any) -> None:
