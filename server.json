@@ -3,7 +3,7 @@
   "name": "io.github.nclangfu/zhihu-mcp",
   "title": "zhihu-mcp",
   "description": "把 Markdown 保真写入知乎专栏草稿的 MCP 服务器，人工确认后发布",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "repository": {
     "url": "https://github.com/nclangfu/zhihu-mcp",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "pypi",
       "identifier": "zhihu-mcp-mao",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "transport": {
         "type": "stdio"
       }
