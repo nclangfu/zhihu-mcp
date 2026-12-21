@@ -1176,7 +1176,30 @@ def set_cover(page: Any, file_path: str) -> str:
     if box.count() == 0:
         shot = _fail_shot(page, "cover-no-input")
         raise ZhihuError(f"没找到封面文件入口。截图：{shot or '无'}")
-    box.first.set_input_files(str(path), timeout=15000)
+
+    # 走真实用户路径：点那块虚线区域，让知乎自己弹出文件选择框。
+    # 直接对 file input 调 set_input_files 在"草稿原本没有封面"时不可靠：
+    # 此时 input 还处于未初始化状态，React 上传组件的 onChange 没挂上，
+    # change 事件派发了也不会上传。有旧封面时能成，是因为前面点了「删除」，
+    # 面板被真正激活过一次——所以这个坑只在"第一次设封面"时出现。
+    chooser = None
+    try:
+        with page.expect_file_chooser(timeout=15000) as fc_info:
+            box.first.evaluate(
+                """el => {
+                    const area = el.closest('.UploadPicture') || el.parentElement || el;
+                    area.click();
+                }"""
+            )
+        chooser = fc_info.value
+    except Exception:  # noqa: BLE001
+        chooser = None
+
+    if chooser is not None:
+        chooser.set_files(str(path))
+    else:
+        # 兜底：个别版本不弹选择框，退回直接塞 input
+        box.first.set_input_files(str(path), timeout=15000)
 
     # 判据：出现 `img[alt="封面图"]` 即成功。因为旧封面在上一步已经删干净了，
     # 这时出现缩略图只可能是本次上传的结果；不能再要求 src 变化——知乎图床对
