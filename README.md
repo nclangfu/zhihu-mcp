@@ -6,6 +6,8 @@
 [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/zhihu-mcp-mao)](https://pypi.org/project/zhihu-mcp-mao/)
 [![License: Apache-2.0](https://img.shields.io/pypi/l/zhihu-mcp-mao)](https://pypi.org/project/zhihu-mcp-mao/)
 [![zhihu-mcp MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/nclangfu/zhihu-mcp/badges/card.svg)](https://glama.ai/mcp/servers/nclangfu/zhihu-mcp)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-nclangfu-zhihu-mcp-654de485/badge.svg)](https://www.tensorblock.co/mcp/servers/github-nclangfu-zhihu-mcp-654de485)
+
 
 把 Markdown **长文连图片一起保真发**到知乎专栏的 MCP 服务器。草稿、封面、图片位置、问题投稿、话题、创作声明、来源标注、发布前体检，一条链走完，**但就是不替你点发布**。写给所有"让 AI 写完文章，再手动去知乎重新排一遍版"的人。
 
